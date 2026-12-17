@@ -1,0 +1,1396 @@
+package com.luvex.player;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.PictureInPictureParams;
+import android.content.Context;
+import android.content.DialogInterface;
+import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
+import android.graphics.RenderEffect;
+import android.view.TextureView;
+import android.view.ViewGroup;
+import android.media.AudioManager;
+import android.net.Uri;
+import android.os.ParcelFileDescriptor;
+
+import org.videolan.libvlc.LibVLC;
+import org.videolan.libvlc.Media;
+import org.videolan.libvlc.MediaPlayer;
+import org.videolan.libvlc.util.VLCVideoLayout;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.text.TextUtils;
+import android.view.GestureDetector;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
+import android.view.View;
+import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
+import android.widget.FrameLayout;
+import android.widget.ScrollView;
+import android.widget.ImageButton;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.SeekBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+public class PlayerActivity extends Activity {
+
+    private static final String PREFS = "luvex_prefs";
+
+    private VLCVideoLayout vlcVideoLayout;
+    private View filterOverlay;
+    private LibVLC libVLC;
+    private MediaPlayer mediaPlayer;
+    private ParcelFileDescriptor activePfd = null;
+    private int currentFilterPreset = 0;
+    private float hslHue = 0f, hslSat = 0f, hslLight = 0f;
+    private float curveRGB = 0f, curveR = 0f, curveG = 0f, curveB = 0f;
+    private boolean isPrepared = false;
+    private boolean isPlayingState = false;
+    private boolean didRestorePos = false;
+    private boolean wasPlayingBeforePause = false;
+    private boolean isSurfaceDetached = false;
+    private CurvesView curvesView;
+    private int activePanelTab = 1; // 0 = filters, 1 = adjust
+
+    private FrameLayout controlsOverlay;
+    private ImageButton btnPlayPause, btnUnlock;
+    private SeekBar seekBar;
+    private TextView txtCurrentTime, txtTotalTime, txtGestureInfo, btnSpeed, txtTitle;
+
+    private LinearLayout adjustPanel, adjustStandardBox, adjustHslBox, adjustCurvesBox;
+    private ScrollView filtersBox;
+    private LinearLayout adjustItemsContainer, filtersContainer, curveChannelsRow;
+    private TextView tabFilters, tabAdjust, txtAdjustName, txtAdjustVal;
+    private SeekBar seekAdjust, seekHslHue, seekHslSat, seekHslLight, seekCurveVal;
+
+    private final Handler handler = new Handler();
+    private boolean isDragging = false;
+    private boolean isLandscape = false;
+    private boolean isLocked = false;
+    private String videoUriStr = null;
+
+    private ArrayList<String> playlistUris = null;
+    private ArrayList<String> playlistTitles = null;
+    private int playlistIndex = -1;
+
+    private int seekStepSec = 10;
+    private boolean rememberPos = true;
+    private boolean gesturesEnabled = true;
+    private boolean pipEnabled = true;
+    private int aspectMode = 0;
+
+    private float zoomScale = 1.0f;
+    private final float[] speeds = {1.0f, 1.25f, 1.5f, 2.0f, 0.75f};
+    private int speedIndex = 0;
+
+    private AudioManager audioManager;
+    private int maxVolume;
+
+    private final String[] adjNames = {
+            "Автокорр.", "Цветокорр.", "Яркость", "Контраст", "Насыщ.",
+            "Тени", "Белый", "Чёрный", "Темпер.", "Тон",
+            "Выцветан.", "Виньетка", "Зернист.", "Чистота", "Резкость",
+            "Чёткость", "HSL", "Кривые"
+    };
+    private final boolean[] adjUnipolar = {
+            true, true, false, false, false,
+            false, false, false, false, false,
+            true, true, true, false, true,
+            true, false, false
+    };
+    private final float[] adjValues = new float[18];
+    private final List<FrameLayout> adjCircles = new ArrayList<FrameLayout>();
+    private final List<TextView> adjLabels = new ArrayList<TextView>();
+    private final List<View> adjDots = new ArrayList<View>();
+    private int selectedAdj = 2;
+
+    private final String[] filterNames = {
+            "Оригинал", "Морозная ночь", "Оранж-синий", "Синий час", "Чёрный лёд",
+            "2077", "Оппенгеймер", "Дюна", "Тёплый", "Солнечный",
+            "Вишнёвый", "Холодный", "Серебряный", "Снежный", "Мальдивы",
+            "Дух 70-х", "Готика", "Бургунди", "ЧБ 1", "Фарфор",
+            "4K Ультра", "HD Яркий"
+    };
+    private final boolean[] filterIsNight = {
+            false, true, true, true, true,
+            true, false, false, false, false,
+            false, true, true, false, false,
+            false, true, true, true, false,
+            false, false
+    };
+    private final List<FrameLayout> filterCards = new ArrayList<FrameLayout>();
+
+    private int selectedCurveChannel = 0;
+    private final float[] curveValues = {0f, 0f, 0f, 0f};
+    private final List<TextView> curveChips = new ArrayList<TextView>();
+
+    private final Runnable updateProgress = new Runnable() {
+        @Override
+        public void run() {
+            if (mediaPlayer != null && isPrepared && isPlayingState && !isDragging) {
+                try {
+                    int pos = (int) mediaPlayer.getTime();
+                    int dur = (int) mediaPlayer.getLength();
+                    if (dur > 0 && seekBar.getMax() != dur) {
+                        seekBar.setMax(dur);
+                        txtTotalTime.setText(formatTime(dur));
+                    }
+                    if (pos >= 0) {
+                        seekBar.setProgress(pos);
+                        txtCurrentTime.setText(formatTime(pos));
+                    }
+                } catch (Exception ignored) {}
+            }
+            handler.postDelayed(this, 500);
+        }
+    };
+
+    private final Runnable hideControls = new Runnable() {
+        @Override
+        public void run() {
+            controlsOverlay.animate().alpha(0f).scaleX(0.98f).scaleY(0.98f).setDuration(220)
+                    .setInterpolator(new DecelerateInterpolator(1.5f))
+                    .withEndAction(new Runnable() {
+                        @Override
+                        public void run() {
+                            controlsOverlay.setVisibility(View.GONE);
+                            controlsOverlay.setAlpha(1f);
+                            controlsOverlay.setScaleX(1f);
+                            controlsOverlay.setScaleY(1f);
+                        }
+                    }).start();
+        }
+    };
+
+    private final Runnable hideGestureInfo = new Runnable() {
+        @Override
+        public void run() {
+            txtGestureInfo.setVisibility(View.GONE);
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(lp);
+        }
+
+        SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+        seekStepSec = sp.getInt("pref_seek_step", 10);
+        rememberPos = sp.getBoolean("pref_remember_pos", true);
+        gesturesEnabled = sp.getBoolean("pref_gestures", true);
+        pipEnabled = sp.getBoolean("pref_pip", true);
+        aspectMode = sp.getInt("pref_aspect", 0);
+        speedIndex = sp.getInt("pref_speed_idx", 0) % speeds.length;
+
+        int autoRotate = sp.getInt("pref_autorotate", 0);
+        if (autoRotate == 0) {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR);
+        } else if (autoRotate == 1) {
+            isLandscape = true;
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+        }
+
+        setContentView(R.layout.activity_player);
+        hideSystemUI();
+
+        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+
+        vlcVideoLayout = (VLCVideoLayout) findViewById(R.id.vlcVideoLayout);
+        filterOverlay = findViewById(R.id.filterOverlay);
+        if (filterOverlay != null) filterOverlay.setVisibility(View.GONE);
+
+        controlsOverlay = (FrameLayout) findViewById(R.id.controlsOverlay);
+        btnPlayPause = (ImageButton) findViewById(R.id.btnPlayPause);
+        btnUnlock = (ImageButton) findViewById(R.id.btnUnlock);
+        seekBar = (SeekBar) findViewById(R.id.seekBar);
+        txtCurrentTime = (TextView) findViewById(R.id.txtCurrentTime);
+        txtTotalTime = (TextView) findViewById(R.id.txtTotalTime);
+        txtGestureInfo = (TextView) findViewById(R.id.txtGestureInfo);
+        btnSpeed = (TextView) findViewById(R.id.btnSpeed);
+
+        btnSpeed.setText(speeds[speedIndex] + "x");
+
+        txtTitle = (TextView) findViewById(R.id.txtVideoTitle);
+        String title = getIntent().getStringExtra("video_title");
+        if (title != null) txtTitle.setText(title);
+
+        playlistUris = getIntent().getStringArrayListExtra("playlist_uris");
+        playlistTitles = getIntent().getStringArrayListExtra("playlist_titles");
+        playlistIndex = getIntent().getIntExtra("playlist_index", -1);
+
+        setupAdjustPanel();
+        applySpringPress(btnPlayPause);
+        applySpringPress(findViewById(R.id.btnPrev));
+        applySpringPress(findViewById(R.id.btnNext));
+        applySpringPress(findViewById(R.id.btnBack));
+        applySpringPress(findViewById(R.id.btnAudioTrack));
+        applySpringPress(findViewById(R.id.btnAdjust));
+        applySpringPress(btnSpeed);
+        applySpringPress(findViewById(R.id.btnZoom));
+        applySpringPress(findViewById(R.id.btnLock));
+        applySpringPress(findViewById(R.id.btnRotate));
+        applySpringPress(btnUnlock);
+
+        findViewById(R.id.btnBack).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                savePosition();
+                finish();
+                overridePendingTransition(R.anim.frost_pop_enter, R.anim.frost_exit);
+            }
+        });
+
+        findViewById(R.id.btnAudioTrack).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                showAudioTrackDialog();
+                resetHideTimer();
+            }
+        });
+
+        findViewById(R.id.btnAdjust).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (adjustPanel.getVisibility() == View.VISIBLE) {
+                    hideAdjustPanelSmooth();
+                } else {
+                    handler.removeCallbacks(hideControls);
+                    controlsOverlay.setVisibility(View.GONE);
+                    showAdjustPanelSmooth();
+                }
+            }
+        });
+
+        findViewById(R.id.btnRotate).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                isLandscape = !isLandscape;
+                setRequestedOrientation(isLandscape
+                        ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                        : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+                resetHideTimer();
+            }
+        });
+
+        findViewById(R.id.btnZoom).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                aspectMode = (aspectMode + 1) % 4;
+                applyAspectMode();
+                String[] names = {"Оригинал", "Во весь экран", "16:9", "21:9"};
+                showGestureText(names[aspectMode]);
+                resetHideTimer();
+            }
+        });
+
+        findViewById(R.id.btnLock).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                isLocked = true;
+                controlsOverlay.setVisibility(View.GONE);
+                adjustPanel.setVisibility(View.GONE);
+                btnUnlock.setVisibility(View.VISIBLE);
+                showGestureText("Экран заблокирован");
+            }
+        });
+
+        btnUnlock.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                isLocked = false;
+                btnUnlock.setVisibility(View.GONE);
+                controlsOverlay.setVisibility(View.VISIBLE);
+                resetHideTimer();
+                showGestureText("Разблокировано");
+            }
+        });
+
+        btnSpeed.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                speedIndex = (speedIndex + 1) % speeds.length;
+                float spd = speeds[speedIndex];
+                btnSpeed.setText(spd + "x");
+                if (mediaPlayer != null && isPrepared) {
+                    try {
+                        mediaPlayer.setRate(spd);
+                    } catch (Exception ignored) {}
+                }
+                resetHideTimer();
+            }
+        });
+
+        btnPlayPause.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (mediaPlayer == null || !isPrepared) return;
+                if (isPlayingState) {
+                    mediaPlayer.pause();
+                    isPlayingState = false;
+                    btnPlayPause.setImageResource(R.drawable.ic_play);
+                } else {
+                    mediaPlayer.play();
+                    isPlayingState = true;
+                    btnPlayPause.setImageResource(R.drawable.ic_pause);
+                }
+                resetHideTimer();
+            }
+        });
+
+        findViewById(R.id.btnPrev).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                switchVideo(-1);
+                resetHideTimer();
+            }
+        });
+
+        findViewById(R.id.btnNext).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                switchVideo(1);
+                resetHideTimer();
+            }
+        });
+
+        seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                if (fromUser) txtCurrentTime.setText(formatTime(progress));
+            }
+            @Override
+            public void onStartTrackingTouch(SeekBar bar) {
+                isDragging = true;
+                handler.removeCallbacks(hideControls);
+            }
+            @Override
+            public void onStopTrackingTouch(SeekBar bar) {
+                isDragging = false;
+                if (mediaPlayer != null && isPrepared) {
+                    mediaPlayer.setTime(bar.getProgress());
+                }
+                resetHideTimer();
+            }
+        });
+
+        final ScaleGestureDetector scaleDetector = new ScaleGestureDetector(this, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            @Override
+            public boolean onScale(ScaleGestureDetector detector) {
+                if (isLocked) return false;
+                zoomScale *= detector.getScaleFactor();
+                if (zoomScale < 0.75f) zoomScale = 0.75f;
+                if (zoomScale > 3.0f) zoomScale = 3.0f;
+                vlcVideoLayout.setScaleX(zoomScale);
+                vlcVideoLayout.setScaleY(zoomScale);
+                showGestureText(String.format(Locale.US, "Масштаб: %d%%", Math.round(zoomScale * 100)));
+                return true;
+            }
+        });
+
+        final GestureDetector gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            @Override
+            public boolean onSingleTapConfirmed(MotionEvent e) {
+                if (isLocked) {
+                    btnUnlock.setVisibility(btnUnlock.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+                    return true;
+                }
+                if (adjustPanel.getVisibility() == View.VISIBLE) {
+                    hideAdjustPanelSmooth();
+                    return true;
+                }
+                if (controlsOverlay.getVisibility() == View.VISIBLE) {
+                    handler.removeCallbacks(hideControls);
+                    hideControls.run();
+                } else {
+                    controlsOverlay.setAlpha(0f);
+                    controlsOverlay.setScaleX(0.98f);
+                    controlsOverlay.setScaleY(0.98f);
+                    controlsOverlay.setVisibility(View.VISIBLE);
+                    controlsOverlay.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(240)
+                            .setInterpolator(new DecelerateInterpolator(1.8f)).start();
+                    resetHideTimer();
+                }
+                return true;
+            }
+
+            @Override
+            public boolean onDoubleTap(MotionEvent e) {
+                if (isLocked) return false;
+                int w = findViewById(R.id.playerRoot).getWidth();
+                if (e.getX() < w / 2.0f) {
+                    skipBy(-seekStepSec * 1000);
+                    showGestureText("-" + seekStepSec + " сек");
+                } else {
+                    skipBy(seekStepSec * 1000);
+                    showGestureText("+" + seekStepSec + " сек");
+                }
+                return true;
+            }
+
+            @Override
+            public boolean onScroll(MotionEvent e1, MotionEvent e2, float distanceX, float distanceY) {
+                if (isLocked || !gesturesEnabled || e1 == null || e2 == null) return false;
+                if (Math.abs(distanceY) > Math.abs(distanceX) * 1.5f) {
+                    int w = findViewById(R.id.playerRoot).getWidth();
+                    int h = findViewById(R.id.playerRoot).getHeight();
+                    if (h <= 0) return false;
+                    float delta = distanceY / h;
+                    if (e1.getX() > w / 2.0f) {
+                        int cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                        int next = cur + (delta > 0 ? 1 : -1);
+                        if (Math.abs(distanceY) > 12) {
+                            if (next < 0) next = 0;
+                            if (next > maxVolume) next = maxVolume;
+                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0);
+                            showGestureText("Громкость: " + (next * 100 / Math.max(1, maxVolume)) + "%");
+                        }
+                    } else {
+                        WindowManager.LayoutParams lp = getWindow().getAttributes();
+                        float br = lp.screenBrightness < 0 ? 0.5f : lp.screenBrightness;
+                        br += delta;
+                        if (br < 0.05f) br = 0.05f;
+                        if (br > 1.0f) br = 1.0f;
+                        lp.screenBrightness = br;
+                        getWindow().setAttributes(lp);
+                        showGestureText("Яркость: " + Math.round(br * 100) + "%");
+                    }
+                    return true;
+                }
+                return false;
+            }
+        });
+
+        findViewById(R.id.playerRoot).setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                scaleDetector.onTouchEvent(event);
+                if (!scaleDetector.isInProgress()) {
+                    gestureDetector.onTouchEvent(event);
+                }
+                return true;
+            }
+        });
+
+        videoUriStr = getIntent().getStringExtra("video_uri");
+        initMediaPlayer();
+    }
+
+    private void switchVideo(int dir) {
+        if (playlistUris == null || playlistUris.isEmpty() || playlistIndex < 0) {
+            Toast.makeText(this, "Нет других видео в списке", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        savePosition();
+        playlistIndex = (playlistIndex + dir + playlistUris.size()) % playlistUris.size();
+        videoUriStr = playlistUris.get(playlistIndex);
+        String newTitle = (playlistTitles != null && playlistIndex < playlistTitles.size())
+                ? playlistTitles.get(playlistIndex) : "Видео";
+        txtTitle.setText(newTitle);
+        isPrepared = false;
+        isPlayingState = false;
+        seekBar.setProgress(0);
+        txtCurrentTime.setText("00:00");
+        initMediaPlayer();
+    }
+
+    private void releaseVlcPlayer() {
+        if (mediaPlayer != null) {
+            try {
+                mediaPlayer.stop();
+                mediaPlayer.detachViews();
+                mediaPlayer.release();
+            } catch (Exception ignored) {}
+            mediaPlayer = null;
+        }
+        if (libVLC != null) {
+            try {
+                libVLC.release();
+            } catch (Exception ignored) {}
+            libVLC = null;
+        }
+        if (activePfd != null) {
+            try {
+                activePfd.close();
+            } catch (Exception ignored) {}
+            activePfd = null;
+        }
+    }
+
+    private void applyAspectMode() {
+        if (mediaPlayer == null) return;
+        try {
+            if (aspectMode == 0) {
+                mediaPlayer.setVideoScale(MediaPlayer.ScaleType.SURFACE_BEST_FIT);
+            } else if (aspectMode == 1) {
+                mediaPlayer.setVideoScale(MediaPlayer.ScaleType.SURFACE_FILL);
+            } else if (aspectMode == 2) {
+                mediaPlayer.setVideoScale(MediaPlayer.ScaleType.SURFACE_16_9);
+            } else {
+                mediaPlayer.setVideoScale(MediaPlayer.ScaleType.SURFACE_FIT_SCREEN);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void initMediaPlayer() {
+        if (videoUriStr == null) return;
+        try {
+            releaseVlcPlayer();
+            didRestorePos = false;
+            isPrepared = false;
+
+            ArrayList<String> options = new ArrayList<String>();
+            options.add("--no-drop-late-frames");
+            options.add("--no-skip-frames");
+            options.add("--network-caching=1500");
+
+            libVLC = new LibVLC(this, options);
+            mediaPlayer = new MediaPlayer(libVLC);
+            mediaPlayer.attachViews(vlcVideoLayout, null, false, true);
+            applyAspectMode();
+
+            Uri uri = Uri.parse(videoUriStr);
+            Media media = null;
+            try {
+                activePfd = getContentResolver().openFileDescriptor(uri, "r");
+                if (activePfd != null) {
+                    media = new Media(libVLC, activePfd.getFileDescriptor());
+                }
+            } catch (Exception ignored) {}
+            if (media == null) {
+                media = new Media(libVLC, uri);
+            }
+            media.setHWDecoderEnabled(true, false);
+            mediaPlayer.setMedia(media);
+            media.release();
+
+            mediaPlayer.setEventListener(new MediaPlayer.EventListener() {
+                @Override
+                public void onEvent(MediaPlayer.Event event) {
+                    if (event.type == MediaPlayer.Event.Playing) {
+                        isPrepared = true;
+                        isPlayingState = true;
+                        btnPlayPause.setImageResource(R.drawable.ic_pause);
+                        updateFilterOverlay();
+                        int dur = (int) mediaPlayer.getLength();
+                        if (dur > 0) {
+                            seekBar.setMax(dur);
+                            txtTotalTime.setText(formatTime(dur));
+                        }
+                        if (!didRestorePos) {
+                            didRestorePos = true;
+                            if (rememberPos && dur > 0) {
+                                SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+                                int savedPos = sp.getInt("pos_" + videoUriStr, 0);
+                                if (savedPos > 2000 && savedPos < dur - 3000) {
+                                    mediaPlayer.setTime(savedPos);
+                                    seekBar.setProgress(savedPos);
+                                    txtCurrentTime.setText(formatTime(savedPos));
+                                }
+                            }
+                            if (speedIndex != 0) {
+                                mediaPlayer.setRate(speeds[speedIndex]);
+                            }
+                            handler.post(updateProgress);
+                            resetHideTimer();
+                        }
+                    } else if (event.type == MediaPlayer.Event.EndReached) {
+                        isPlayingState = false;
+                        if (videoUriStr != null) {
+                            getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove("pos_" + videoUriStr).apply();
+                        }
+                        btnPlayPause.setImageResource(R.drawable.ic_play);
+                        controlsOverlay.setVisibility(View.VISIBLE);
+                    } else if (event.type == MediaPlayer.Event.EncounteredError) {
+                        Toast.makeText(PlayerActivity.this, "Ошибка воспроизведения файла", Toast.LENGTH_SHORT).show();
+                    }
+                }
+            });
+
+            mediaPlayer.play();
+        } catch (Exception e) {
+            Toast.makeText(this, "Ошибка открытия видео", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void showAdjustPanelSmooth() {
+        adjustPanel.animate().cancel();
+        switchAdjustTab(activePanelTab);
+        float w = 300f * getResources().getDisplayMetrics().density;
+        adjustPanel.setTranslationX(w);
+        adjustPanel.setAlpha(0f);
+        adjustPanel.setVisibility(View.VISIBLE);
+        adjustPanel.bringToFront();
+        adjustPanel.requestLayout();
+        adjustPanel.animate().translationX(0f).alpha(1f).setDuration(260)
+                .setInterpolator(new DecelerateInterpolator(2.0f)).start();
+    }
+
+    private void hideAdjustPanelSmooth() {
+        adjustPanel.animate().cancel();
+        float w = 300f * getResources().getDisplayMetrics().density;
+        adjustPanel.animate().translationX(w).alpha(0f).setDuration(200)
+                .setInterpolator(new DecelerateInterpolator(1.5f))
+                .withEndAction(new Runnable() {
+                    @Override public void run() {
+                        adjustPanel.setVisibility(View.GONE);
+                        adjustPanel.setTranslationX(0f);
+                        adjustPanel.setAlpha(1f);
+                    }
+                }).start();
+    }
+
+    private void switchAdjustTab(int tab) {
+        activePanelTab = tab;
+        if (tab == 0) {
+            tabFilters.setTextColor(0xFFE59A38);
+            tabAdjust.setTextColor(0xFF8E8E93);
+            filtersBox.setVisibility(View.VISIBLE);
+            adjustStandardBox.setVisibility(View.GONE);
+            adjustHslBox.setVisibility(View.GONE);
+            adjustCurvesBox.setVisibility(View.GONE);
+        } else {
+            tabAdjust.setTextColor(0xFFE59A38);
+            tabFilters.setTextColor(0xFF8E8E93);
+            filtersBox.setVisibility(View.GONE);
+            adjustHslBox.setVisibility(View.GONE);
+            adjustCurvesBox.setVisibility(View.GONE);
+            adjustStandardBox.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void applySpringPress(final View v) {
+        if (v == null) return;
+        v.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View view, MotionEvent event) {
+                int act = event.getActionMasked();
+                if (act == MotionEvent.ACTION_DOWN) {
+                    view.animate().scaleX(0.92f).scaleY(0.92f).setDuration(85)
+                            .setInterpolator(new DecelerateInterpolator()).start();
+                } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(200)
+                            .setInterpolator(new OvershootInterpolator(2.0f)).start();
+                }
+                return false;
+            }
+        });
+    }
+
+    private void setupAdjustPanel() {
+        adjustPanel = (LinearLayout) findViewById(R.id.adjustPanel);
+        filtersBox = (ScrollView) findViewById(R.id.filtersBox);
+        adjustStandardBox = (LinearLayout) findViewById(R.id.adjustStandardBox);
+        adjustHslBox = (LinearLayout) findViewById(R.id.adjustHslBox);
+        adjustCurvesBox = (LinearLayout) findViewById(R.id.adjustCurvesBox);
+        adjustItemsContainer = (LinearLayout) findViewById(R.id.adjustItemsContainer);
+        filtersContainer = (LinearLayout) findViewById(R.id.filtersContainer);
+        curveChannelsRow = (LinearLayout) findViewById(R.id.curveChannelsRow);
+
+        tabFilters = (TextView) findViewById(R.id.tabFilters);
+        tabAdjust = (TextView) findViewById(R.id.tabAdjust);
+        txtAdjustName = (TextView) findViewById(R.id.txtAdjustName);
+        txtAdjustVal = (TextView) findViewById(R.id.txtAdjustVal);
+
+        seekAdjust = (SeekBar) findViewById(R.id.seekAdjust);
+        seekHslHue = (SeekBar) findViewById(R.id.seekHslHue);
+        seekHslSat = (SeekBar) findViewById(R.id.seekHslSat);
+        seekHslLight = (SeekBar) findViewById(R.id.seekHslLight);
+        seekCurveVal = (SeekBar) findViewById(R.id.seekCurveVal);
+        curvesView = (CurvesView) findViewById(R.id.curvesView);
+        if (curvesView != null) {
+            curvesView.setOnCurveChangeListener(new CurvesView.OnCurveChangeListener() {
+                @Override
+                public void onCurveChanged(int channel, float value) {
+                    curveValues[channel] = value;
+                    if (channel == 0) curveRGB = value;
+                    else if (channel == 1) curveR = value;
+                    else if (channel == 2) curveG = value;
+                    else curveB = value;
+                    if (channel == selectedCurveChannel) {
+                        seekCurveVal.setProgress(Math.round(value * 100f) + 100);
+                    }
+                    updateAdjDots();
+                    updateFilterOverlay();
+                }
+            });
+        }
+
+        findViewById(R.id.btnCloseAdjust).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { hideAdjustPanelSmooth(); }
+        });
+
+        findViewById(R.id.btnResetAdjust).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                for (int i = 0; i < adjValues.length; i++) adjValues[i] = 0f;
+                for (int i = 0; i < curveValues.length; i++) curveValues[i] = 0f;
+                seekHslHue.setProgress(100);
+                seekHslSat.setProgress(100);
+                seekHslLight.setProgress(100);
+                seekCurveVal.setProgress(100);
+                if (curvesView != null) curvesView.resetAll();
+                currentFilterPreset = 0;
+                hslHue = 0f;
+                hslSat = 0f;
+                hslLight = 0f;
+                curveRGB = 0f;
+                curveR = 0f;
+                curveG = 0f;
+                curveB = 0f;
+                updateFilterOverlay();
+                updateAdjDots();
+                selectAdjItem(selectedAdj);
+                selectFilterCard(0);
+            }
+        });
+
+        tabFilters.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { switchAdjustTab(0); }
+        });
+
+        tabAdjust.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { switchAdjustTab(1); }
+        });
+
+        float d = getResources().getDisplayMetrics().density;
+        int cardH = Math.round(86 * d);
+        int gap = Math.round(4 * d);
+        LinearLayout filterRow = null;
+        for (int i = 0; i < filterNames.length; i++) {
+            if (i % 3 == 0) {
+                filterRow = new LinearLayout(this);
+                filterRow.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                rlp.bottomMargin = gap * 2;
+                filterRow.setLayoutParams(rlp);
+                filtersContainer.addView(filterRow);
+            }
+            final int idx = i;
+            FrameLayout card = new FrameLayout(this);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, cardH, 1f);
+            clp.leftMargin = gap;
+            clp.rightMargin = gap;
+            card.setLayoutParams(clp);
+            card.setPadding(3, 3, 3, 3);
+            if (Build.VERSION.SDK_INT >= 21) card.setClipToOutline(true);
+
+            ImageView iv = new ImageView(this);
+            iv.setLayoutParams(new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            iv.setImageResource(filterIsNight[i] ? R.drawable.filter_prev_night : R.drawable.filter_prev_day);
+            iv.setColorFilter(buildFilterPreviewColorFilter(i));
+            card.addView(iv);
+
+            TextView label = new TextView(this);
+            FrameLayout.LayoutParams llp = new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+            label.setLayoutParams(llp);
+            label.setBackgroundColor(0xB3000000);
+            label.setGravity(Gravity.CENTER);
+            label.setPadding(4, 5, 4, 5);
+            label.setSingleLine(true);
+            label.setEllipsize(TextUtils.TruncateAt.END);
+            label.setText(filterNames[i]);
+            label.setTextColor(0xFFFFFFFF);
+            label.setTextSize(10);
+            card.addView(label);
+
+            card.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    currentFilterPreset = idx;
+                    updateFilterOverlay();
+                    selectFilterCard(idx);
+                }
+            });
+
+            filterCards.add(card);
+            filterRow.addView(card);
+        }
+        int remF = filterNames.length % 3;
+        if (remF != 0 && filterRow != null) {
+            for (int k = 0; k < 3 - remF; k++) {
+                View sp = new View(this);
+                LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, cardH, 1f);
+                slp.leftMargin = gap;
+                slp.rightMargin = gap;
+                sp.setLayoutParams(slp);
+                filterRow.addView(sp);
+            }
+        }
+        selectFilterCard(0);
+
+        int[] adjIcons = {
+                R.drawable.ic_adj_auto, R.drawable.ic_adj_color, R.drawable.ic_adj_bright,
+                R.drawable.ic_adj_contrast, R.drawable.ic_adj_sat, R.drawable.ic_adj_shadows,
+                R.drawable.ic_adj_shadows, R.drawable.ic_adj_shadows, R.drawable.ic_adj_temp,
+                R.drawable.ic_adj_color, R.drawable.ic_adj_vignette, R.drawable.ic_adj_vignette,
+                R.drawable.ic_adj_grain, R.drawable.ic_adj_sat, R.drawable.ic_adj_sharp,
+                R.drawable.ic_adj_sharp, R.drawable.ic_sliders, R.drawable.ic_adj_curves
+        };
+        int circleSize = Math.round(44 * d);
+        int dotSize = Math.round(7 * d);
+        LinearLayout adjRow = null;
+        for (int i = 0; i < adjNames.length; i++) {
+            if (i % 3 == 0) {
+                adjRow = new LinearLayout(this);
+                adjRow.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                rlp.bottomMargin = Math.round(10 * d);
+                adjRow.setLayoutParams(rlp);
+                adjustItemsContainer.addView(adjRow);
+            }
+            final int idx = i;
+            LinearLayout cell = new LinearLayout(this);
+            cell.setOrientation(LinearLayout.VERTICAL);
+            cell.setGravity(Gravity.CENTER);
+            cell.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            FrameLayout circleWrap = new FrameLayout(this);
+            LinearLayout.LayoutParams cwlp = new LinearLayout.LayoutParams(circleSize, circleSize);
+            circleWrap.setLayoutParams(cwlp);
+            circleWrap.setBackgroundResource(R.drawable.bg_adj_circle);
+
+            ImageView icon = new ImageView(this);
+            int iconPad = Math.round(11 * d);
+            icon.setLayoutParams(new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+            icon.setPadding(iconPad, iconPad, iconPad, iconPad);
+            icon.setImageResource(adjIcons[i]);
+            circleWrap.addView(icon);
+
+            View dot = new View(this);
+            FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(dotSize, dotSize, Gravity.TOP | Gravity.END);
+            dlp.topMargin = Math.round(2 * d);
+            dlp.rightMargin = Math.round(2 * d);
+            dot.setLayoutParams(dlp);
+            dot.setBackgroundResource(R.drawable.bg_dot_orange);
+            dot.setVisibility(View.GONE);
+            circleWrap.addView(dot);
+
+            TextView lbl = new TextView(this);
+            lbl.setText(adjNames[i]);
+            lbl.setTextSize(10);
+            lbl.setTextColor(0xFFC7C7CC);
+            lbl.setGravity(Gravity.CENTER);
+            lbl.setSingleLine(true);
+            lbl.setEllipsize(TextUtils.TruncateAt.END);
+            lbl.setPadding(2, Math.round(4 * d), 2, 0);
+
+            cell.addView(circleWrap);
+            cell.addView(lbl);
+            cell.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (idx == 16) {
+                        adjustStandardBox.setVisibility(View.GONE);
+                        adjustHslBox.setVisibility(View.VISIBLE);
+                    } else if (idx == 17) {
+                        adjustStandardBox.setVisibility(View.GONE);
+                        adjustCurvesBox.setVisibility(View.VISIBLE);
+                    } else {
+                        selectAdjItem(idx);
+                    }
+                }
+            });
+
+            adjCircles.add(circleWrap);
+            adjLabels.add(lbl);
+            adjDots.add(dot);
+            adjRow.addView(cell);
+        }
+        selectAdjItem(2);
+
+        seekAdjust.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                boolean uni = adjUnipolar[selectedAdj];
+                float val = uni ? (progress / 100f) : ((progress - 100) / 100f);
+                adjValues[selectedAdj] = val;
+                int disp = uni ? progress : (progress - 100);
+                txtAdjustVal.setText(disp > 0 ? ("+" + disp) : String.valueOf(disp));
+                updateAdjDots();
+                applyAdjToShader(selectedAdj, val);
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) {}
+            @Override public void onStopTrackingTouch(SeekBar bar) {}
+        });
+
+        findViewById(R.id.btnHslBack).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                adjustHslBox.setVisibility(View.GONE);
+                adjustStandardBox.setVisibility(View.VISIBLE);
+            }
+        });
+
+        SeekBar.OnSeekBarChangeListener hslListener = new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                float v = (progress - 100) / 100f;
+                if (bar == seekHslHue) hslHue = v;
+                else if (bar == seekHslSat) hslSat = v;
+                else hslLight = v;
+                updateAdjDots();
+                updateFilterOverlay();
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) {}
+            @Override public void onStopTrackingTouch(SeekBar bar) {}
+        };
+        seekHslHue.setOnSeekBarChangeListener(hslListener);
+        seekHslSat.setOnSeekBarChangeListener(hslListener);
+        seekHslLight.setOnSeekBarChangeListener(hslListener);
+
+        findViewById(R.id.btnCurvesBack).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                adjustCurvesBox.setVisibility(View.GONE);
+                adjustStandardBox.setVisibility(View.VISIBLE);
+            }
+        });
+
+        String[] chNames = {"RGB", "Красный", "Зелёный", "Синий"};
+        for (int i = 0; i < chNames.length; i++) {
+            final int ch = i;
+            TextView c = new TextView(this);
+            c.setText(chNames[i]);
+            c.setTextSize(11);
+            c.setPadding(20, 10, 20, 10);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = 10;
+            c.setLayoutParams(lp);
+            c.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { selectCurveChannel(ch); }
+            });
+            curveChips.add(c);
+            curveChannelsRow.addView(c);
+        }
+        selectCurveChannel(0);
+
+        seekCurveVal.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                float val = (progress - 100) / 100f;
+                curveValues[selectedCurveChannel] = val;
+                if (selectedCurveChannel == 0) curveRGB = val;
+                else if (selectedCurveChannel == 1) curveR = val;
+                else if (selectedCurveChannel == 2) curveG = val;
+                else curveB = val;
+                if (curvesView != null) curvesView.setChannelValue(selectedCurveChannel, val);
+                updateAdjDots();
+                updateFilterOverlay();
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) {}
+            @Override public void onStopTrackingTouch(SeekBar bar) {}
+        });
+    }
+
+    private ColorMatrixColorFilter buildFilterPreviewColorFilter(int p) {
+        ColorMatrix cm = new ColorMatrix();
+        if (p == 18) cm.setSaturation(0f);
+        else if (p == 4 || p == 12 || p == 16) cm.setSaturation(0.38f);
+        else if (p == 14) cm.setSaturation(1.35f);
+        else if (p == 7) cm.setSaturation(0.75f);
+
+        ColorMatrix tint = new ColorMatrix();
+        float[] m = tint.getArray();
+        if (p == 1 || p == 3 || p == 11) { m[0] = 0.88f; m[12] = 1.18f; }
+        else if (p == 2) { m[0] = 1.15f; m[6] = 0.95f; m[12] = 1.12f; }
+        else if (p == 5) { m[0] = 1.18f; m[6] = 0.9f; m[12] = 1.25f; }
+        else if (p == 6 || p == 8 || p == 9) { m[0] = 1.16f; m[6] = 1.04f; m[12] = 0.85f; }
+        else if (p == 10 || p == 17) { m[0] = 1.22f; m[6] = 0.90f; m[12] = 1.08f; }
+        else if (p == 15) { m[0] = 1.05f; m[6] = 1.08f; m[12] = 0.88f; }
+        cm.postConcat(tint);
+        return new ColorMatrixColorFilter(cm);
+    }
+
+    private void selectFilterCard(int idx) {
+        for (int i = 0; i < filterCards.size(); i++) {
+            filterCards.get(i).setBackgroundResource(i == idx ? R.drawable.bg_chip_active : R.drawable.bg_thumb);
+        }
+    }
+
+    private void selectCurveChannel(int ch) {
+        selectedCurveChannel = ch;
+        for (int i = 0; i < curveChips.size(); i++) {
+            TextView c = curveChips.get(i);
+            c.setBackgroundResource(i == ch ? R.drawable.bg_chip_active : R.drawable.bg_chip);
+            c.setTextColor(i == ch ? 0xFFE59A38 : 0xFFC7C7CC);
+        }
+        seekCurveVal.setProgress(Math.round(curveValues[ch] * 100f) + 100);
+        if (curvesView != null) curvesView.setActiveChannel(ch);
+    }
+
+    private void updateAdjDots() {
+        for (int i = 0; i < adjDots.size(); i++) {
+            boolean modified = false;
+            if (i == 16) {
+                modified = Math.abs(hslHue) > 0.01f
+                        || Math.abs(hslSat) > 0.01f
+                        || Math.abs(hslLight) > 0.01f;
+            } else if (i == 17) {
+                for (float cv : curveValues) {
+                    if (Math.abs(cv) > 0.01f) { modified = true; break; }
+                }
+            } else {
+                modified = Math.abs(adjValues[i]) > 0.01f;
+            }
+            adjDots.get(i).setVisibility(modified ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void selectAdjItem(int idx) {
+        selectedAdj = idx;
+        for (int i = 0; i < adjCircles.size(); i++) {
+            adjCircles.get(i).setBackgroundResource(i == idx ? R.drawable.bg_adj_circle_active : R.drawable.bg_adj_circle);
+            adjLabels.get(i).setTextColor(i == idx ? 0xFFE59A38 : 0xFFC7C7CC);
+        }
+        txtAdjustName.setText(adjNames[idx]);
+        boolean uni = adjUnipolar[idx];
+        seekAdjust.setMax(uni ? 100 : 200);
+        int prog = uni ? Math.round(adjValues[idx] * 100f) : (Math.round(adjValues[idx] * 100f) + 100);
+        seekAdjust.setProgress(prog);
+        int disp = uni ? prog : (prog - 100);
+        txtAdjustVal.setText(disp > 0 ? ("+" + disp) : String.valueOf(disp));
+    }
+
+    private void applyAdjToShader(int idx, float v) {
+        updateFilterOverlay();
+    }
+
+    private TextureView findVideoTextureView(View v) {
+        if (v instanceof TextureView) return (TextureView) v;
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                TextureView found = findVideoTextureView(vg.getChildAt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private void updateFilterOverlay() {
+        if (filterOverlay != null) filterOverlay.setVisibility(View.GONE);
+        if (vlcVideoLayout == null) return;
+        TextureView tv = findVideoTextureView(vlcVideoLayout);
+        View target = (tv != null) ? tv : vlcVideoLayout;
+
+        boolean hasAny = (currentFilterPreset != 0)
+                || Math.abs(hslHue) > 0.01f
+                || Math.abs(hslSat) > 0.01f
+                || Math.abs(hslLight) > 0.01f;
+        if (!hasAny) {
+            for (float v : adjValues) {
+                if (Math.abs(v) > 0.01f) { hasAny = true; break; }
+            }
+        }
+        if (!hasAny) {
+            for (float v : curveValues) {
+                if (Math.abs(v) > 0.01f) { hasAny = true; break; }
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= 31) {
+            if (!hasAny) {
+                target.setRenderEffect(null);
+                return;
+            }
+            ColorMatrix cm = buildCombinedColorMatrix();
+            target.setRenderEffect(RenderEffect.createColorFilterEffect(new ColorMatrixColorFilter(cm)));
+        }
+    }
+
+    private ColorMatrix buildCombinedColorMatrix() {
+        ColorMatrix cm = new ColorMatrix();
+
+        float sat = 1f;
+        float contrast = 1f;
+        float brightOffset = 0f;
+        float rScale = 1f, gScale = 1f, bScale = 1f;
+
+        int pr = currentFilterPreset;
+        if (pr == 1) { rScale = 0.85f; gScale = 0.96f; bScale = 1.22f; contrast = 1.08f; } // Морозная ночь
+        else if (pr == 2) { rScale = 1.18f; gScale = 0.96f; bScale = 1.18f; sat = 1.15f; contrast = 1.12f; } // Оранж-синий
+        else if (pr == 3) { rScale = 0.82f; gScale = 0.95f; bScale = 1.28f; brightOffset = -8f; } // Синий час
+        else if (pr == 4) { sat = 0.45f; rScale = 0.90f; gScale = 0.98f; bScale = 1.14f; contrast = 1.20f; brightOffset = -10f; } // Чёрный лёд
+        else if (pr == 5) { rScale = 1.22f; gScale = 0.85f; bScale = 1.32f; sat = 1.25f; contrast = 1.18f; } // 2077
+        else if (pr == 6) { rScale = 1.18f; gScale = 1.02f; bScale = 0.82f; contrast = 1.22f; sat = 0.92f; } // Оппенгеймер
+        else if (pr == 7) { rScale = 1.20f; gScale = 1.06f; bScale = 0.78f; sat = 0.78f; } // Дюна
+        else if (pr == 8) { rScale = 1.16f; gScale = 1.04f; bScale = 0.86f; } // Тёплый
+        else if (pr == 9) { rScale = 1.18f; gScale = 1.10f; bScale = 0.86f; brightOffset = 12f; } // Солнечный
+        else if (pr == 10) { rScale = 1.24f; gScale = 0.88f; bScale = 1.05f; sat = 1.12f; } // Вишнёвый
+        else if (pr == 11) { rScale = 0.86f; gScale = 0.98f; bScale = 1.22f; } // Холодный
+        else if (pr == 12) { sat = 0.35f; contrast = 1.15f; brightOffset = 6f; } // Серебряный
+        else if (pr == 13) { sat = 0.85f; brightOffset = 18f; bScale = 1.08f; } // Снежный
+        else if (pr == 14) { rScale = 0.90f; gScale = 1.14f; bScale = 1.20f; sat = 1.35f; } // Мальдивы
+        else if (pr == 15) { rScale = 1.12f; gScale = 1.06f; bScale = 0.82f; sat = 0.85f; brightOffset = 10f; contrast = 0.92f; } // Дух 70-х
+        else if (pr == 16) { sat = 0.38f; contrast = 1.28f; brightOffset = -14f; } // Готика
+        else if (pr == 17) { rScale = 1.22f; gScale = 0.82f; bScale = 0.95f; contrast = 1.16f; brightOffset = -6f; } // Бургунди
+        else if (pr == 18) { sat = 0f; contrast = 1.18f; } // ЧБ 1
+        else if (pr == 19) { sat = 0.82f; brightOffset = 16f; contrast = 0.95f; } // Фарфор
+        else if (pr == 20) { contrast = 1.26f; sat = 1.28f; brightOffset = 8f; } // 4K Ультра
+        else if (pr == 21) { contrast = 1.15f; sat = 1.22f; brightOffset = 22f; } // HD Яркий
+
+        // User adjustments
+        float autoC = adjValues[0];
+        float colorC = adjValues[1];
+        float brightness = adjValues[2];
+        float adjContrast = adjValues[3];
+        float adjSat = adjValues[4];
+        float shadows = adjValues[5];
+        float whites = adjValues[6];
+        float blacks = adjValues[7];
+        float temp = adjValues[8];
+        float tint = adjValues[9];
+        float fade = adjValues[10];
+        float vibrance = adjValues[13];
+        float sharpness = adjValues[14];
+        float clarity = adjValues[15];
+
+        contrast *= (1f + adjContrast * 0.75f + autoC * 0.25f + clarity * 0.30f + sharpness * 0.20f - fade * 0.25f);
+        sat *= (1f + adjSat * 0.90f + hslSat * 0.90f + vibrance * 0.55f + colorC * 0.25f);
+        if (sat < 0f) sat = 0f;
+        if (contrast < 0.2f) contrast = 0.2f;
+
+        brightOffset += (brightness * 75f) + (hslLight * 60f) + (curveRGB * 65f)
+                + (shadows * 32f) + (whites * 36f) - (blacks * 36f) + (fade * 28f);
+
+        // Temperature & Tint
+        rScale *= (1f + temp * 0.28f + tint * 0.10f + curveR * 0.32f);
+        gScale *= (1f - Math.abs(tint) * 0.08f + tint * 0.14f + curveG * 0.32f);
+        bScale *= (1f - temp * 0.28f - tint * 0.08f + curveB * 0.32f);
+
+        // 1. Saturation
+        ColorMatrix satMat = new ColorMatrix();
+        satMat.setSaturation(sat);
+        cm.postConcat(satMat);
+
+        // 2. Hue rotation (HSL)
+        if (Math.abs(hslHue) > 0.01f) {
+            float angle = hslHue * 180f;
+            float rad = (float) Math.toRadians(angle);
+            float cos = (float) Math.cos(rad);
+            float sin = (float) Math.sin(rad);
+            float lumR = 0.213f, lumG = 0.715f, lumB = 0.072f;
+            ColorMatrix hueMat = new ColorMatrix(new float[]{
+                    lumR + cos * (1 - lumR) + sin * (-lumR), lumG + cos * (-lumG) + sin * (-lumG), lumB + cos * (-lumB) + sin * (1 - lumB), 0, 0,
+                    lumR + cos * (-lumR) + sin * 0.143f, lumG + cos * (1 - lumG) + sin * 0.140f, lumB + cos * (-lumB) + sin * (-0.283f), 0, 0,
+                    lumR + cos * (-lumR) + sin * (-(1 - lumR)), lumG + cos * (-lumG) + sin * lumG, lumB + cos * (1 - lumB) + sin * lumB, 0, 0,
+                    0, 0, 0, 1, 0
+            });
+            cm.postConcat(hueMat);
+        }
+
+        // 3. Contrast + RGB scale + Brightness offset
+        float t = (1f - contrast) * 127.5f + brightOffset;
+        ColorMatrix cbMat = new ColorMatrix(new float[]{
+                contrast * rScale, 0, 0, 0, t,
+                0, contrast * gScale, 0, 0, t,
+                0, 0, contrast * bScale, 0, t,
+                0, 0, 0, 1, 0
+        });
+        cm.postConcat(cbMat);
+        return cm;
+    }
+
+    private void showAudioTrackDialog() {
+        if (mediaPlayer == null || !isPrepared) {
+            Toast.makeText(this, "Видео ещё загружается", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            MediaPlayer.TrackDescription[] aTracks = mediaPlayer.getAudioTracks();
+            MediaPlayer.TrackDescription[] sTracks = mediaPlayer.getSpuTracks();
+            final List<Integer> ids = new ArrayList<Integer>();
+            final List<Boolean> isSub = new ArrayList<Boolean>();
+            final List<String> labels = new ArrayList<String>();
+
+            if (aTracks != null) {
+                for (MediaPlayer.TrackDescription t : aTracks) {
+                    if (t.id == -1) continue;
+                    ids.add(t.id);
+                    isSub.add(false);
+                    labels.add("🔊 " + (t.name != null ? t.name : ("Аудио " + ids.size())));
+                }
+            }
+            if (sTracks != null) {
+                for (MediaPlayer.TrackDescription t : sTracks) {
+                    ids.add(t.id);
+                    isSub.add(true);
+                    labels.add("💬 Субтитры: " + (t.name != null ? t.name : "Дорожка"));
+                }
+            }
+            if (ids.isEmpty()) {
+                Toast.makeText(this, "Дорожки не найдены", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle("Аудио и субтитры")
+                    .setItems(labels.toArray(new String[0]), new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface dialog, int which) {
+                            try {
+                                if (isSub.get(which)) {
+                                    mediaPlayer.setSpuTrack(ids.get(which));
+                                } else {
+                                    mediaPlayer.setAudioTrack(ids.get(which));
+                                }
+                                showGestureText(labels.get(which));
+                            } catch (Exception e) {
+                                Toast.makeText(PlayerActivity.this, "Не удалось переключить", Toast.LENGTH_SHORT).show();
+                            }
+                        }
+                    })
+                    .setNegativeButton("Отмена", null)
+                    .show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Не удалось получить список дорожек", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (pipEnabled && Build.VERSION.SDK_INT >= 26 && mediaPlayer != null && isPrepared && isPlayingState) {
+            try {
+                enterPictureInPictureMode(new PictureInPictureParams.Builder().build());
+            } catch (Exception ignored) {}
+        }
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+        if (isInPictureInPictureMode) {
+            controlsOverlay.setVisibility(View.GONE);
+            adjustPanel.setVisibility(View.GONE);
+            btnUnlock.setVisibility(View.GONE);
+        } else {
+            controlsOverlay.setVisibility(View.VISIBLE);
+            resetHideTimer();
+        }
+    }
+
+    private void showGestureText(String text) {
+        txtGestureInfo.setText(text);
+        txtGestureInfo.setVisibility(View.VISIBLE);
+        handler.removeCallbacks(hideGestureInfo);
+        handler.postDelayed(hideGestureInfo, 1000);
+    }
+
+    private void savePosition() {
+        if (rememberPos && mediaPlayer != null && isPrepared && videoUriStr != null) {
+            try {
+                int pos = (int) mediaPlayer.getTime();
+                if (pos > 0) {
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                            .putInt("pos_" + videoUriStr, pos)
+                            .apply();
+                }
+            } catch (Exception ignored) {}
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        hideSystemUI();
+        if (mediaPlayer != null && isSurfaceDetached) {
+            try {
+                isSurfaceDetached = false;
+                mediaPlayer.attachViews(vlcVideoLayout, null, false, true);
+                applyAspectMode();
+                vlcVideoLayout.post(new Runnable() {
+                    @Override public void run() { updateFilterOverlay(); }
+                });
+                if (wasPlayingBeforePause) {
+                    mediaPlayer.play();
+                    isPlayingState = true;
+                    btnPlayPause.setImageResource(R.drawable.ic_pause);
+                }
+            } catch (Exception ignored) {}
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        savePosition();
+        if (mediaPlayer != null && !isSurfaceDetached) {
+            try {
+                wasPlayingBeforePause = isPlayingState;
+                if (isPlayingState) {
+                    mediaPlayer.pause();
+                }
+                mediaPlayer.detachViews();
+                isSurfaceDetached = true;
+            } catch (Exception ignored) {}
+        }
+        super.onPause();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (isLocked) return;
+        if (adjustPanel.getVisibility() == View.VISIBLE) {
+            hideAdjustPanelSmooth();
+            return;
+        }
+        savePosition();
+        super.onBackPressed();
+        overridePendingTransition(R.anim.frost_pop_enter, R.anim.frost_exit);
+    }
+
+    private void skipBy(int deltaMs) {
+        if (mediaPlayer == null || !isPrepared) return;
+        long target = mediaPlayer.getTime() + deltaMs;
+        long dur = mediaPlayer.getLength();
+        if (target < 0) target = 0;
+        if (dur > 0 && target > dur) target = dur;
+        mediaPlayer.setTime(target);
+        seekBar.setProgress((int) target);
+        txtCurrentTime.setText(formatTime((int) target));
+    }
+
+    private void resetHideTimer() {
+        handler.removeCallbacks(hideControls);
+        handler.postDelayed(hideControls, 3500);
+    }
+
+    private void hideSystemUI() {
+        getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        | View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        );
+    }
+
+    private String formatTime(int ms) {
+        int sec = ms / 1000;
+        int h = sec / 3600;
+        int m = (sec % 3600) / 60;
+        int s = sec % 60;
+        if (h > 0) return String.format(Locale.US, "%02d:%02d:%02d", h, m, s);
+        return String.format(Locale.US, "%02d:%02d", m, s);
+    }
+
+    @Override
+    protected void onDestroy() {
+        savePosition();
+        super.onDestroy();
+        handler.removeCallbacks(updateProgress);
+        handler.removeCallbacks(hideControls);
+        handler.removeCallbacks(hideGestureInfo);
+        releaseVlcPlayer();
+    }
+}

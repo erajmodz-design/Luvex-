@@ -1,0 +1,1256 @@
+package com.luvex.player;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.PendingIntent;
+import android.app.RecoverableSecurityException;
+import android.content.ContentUris;
+import android.content.ContentValues;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.MediaStore;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.LayoutInflater;
+import android.view.MenuItem;
+import android.view.View;
+import android.view.MotionEvent;
+import android.view.ViewGroup;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.OvershootInterpolator;
+import android.widget.AdapterView;
+import android.widget.BaseAdapter;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageButton;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.PopupMenu;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+public class MainActivity extends Activity {
+
+    private static final int REQ_PERM = 100;
+    private static final int REQ_PICK = 101;
+    private static final int REQ_DELETE = 102;
+    private static final int REQ_RENAME = 103;
+    private VideoItem pendingActionItem = null;
+    private String pendingRenameDisplay = null;
+    private static final String PREFS = "luvex_prefs";
+    private static final String KEY_FAVS = "favorites_set";
+
+    private static final int TAB_HOME = 0;
+    private static final int TAB_FOLDERS = 1;
+    private static final int TAB_FAVORITES = 2;
+    private static final int TAB_SETTINGS = 3;
+
+    private ListView listVideos, listFolders;
+    private EditText editSearch;
+    private TextView txtHeaderTitle, chipQuality, chipNew, chipSort;
+    private TextView txtEmptyState, txtCurrentFolder;
+    private LinearLayout searchAndFilters, layoutFolderHeader, miniPlayer;
+    private ScrollView layoutSettings;
+    private ImageView imgMiniThumb;
+    private TextView txtMiniTitle;
+
+    private ImageView iconTabHome, iconTabFolders, iconTabFavorites, iconTabSettings;
+    private TextView txtTabHome, txtTabFolders, txtTabFavorites, txtTabSettings;
+    private View dotTabHome, dotTabFolders, dotTabFavorites, dotTabSettings;
+    private FrameLayout bottomDockWrap;
+    private View tabGlassPill;
+    private View[] tabViews;
+
+    private TextView txtAspectVal, txtAutoRotateVal, txtSeekStepVal, txtDefaultSpeedVal;
+    private FrameLayout swPipTrack, swResumeTrack, swGesturesTrack;
+    private View swPipThumb, swResumeThumb, swGesturesThumb;
+
+    private final List<VideoItem> allVideos = new ArrayList<VideoItem>();
+    private final List<VideoItem> shownVideos = new ArrayList<VideoItem>();
+    private final List<FolderItem> folderItems = new ArrayList<FolderItem>();
+    private final Set<String> favoriteUris = new HashSet<String>();
+
+    private VideoAdapter adapter;
+    private FolderAdapter folderAdapter;
+
+    private int currentTab = TAB_HOME;
+    private String selectedFolderPath = null;
+    private int qualityFilter = 0;
+    private boolean onlyNew = false;
+    private boolean sortBySize = false;
+    private String searchQuery = "";
+    private int lastPlayedIndex = -1;
+    private Uri lastPlayedUri = null;
+
+    static class VideoItem {
+        long id;
+        String title;
+        String info;
+        String duration;
+        String path;
+        String folderPath;
+        String folderName;
+        long durMs;
+        long sizeBytes;
+        long dateAddedSec;
+        int height;
+        boolean isNew;
+        Uri uri;
+    }
+
+    static class FolderItem {
+        String path;
+        String name;
+        int count;
+        long totalBytes;
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.main);
+
+        if (Build.VERSION.SDK_INT >= 21) {
+            getWindow().setStatusBarColor(Color.BLACK);
+            getWindow().setNavigationBarColor(Color.BLACK);
+        }
+
+        txtHeaderTitle = (TextView) findViewById(R.id.txtHeaderTitle);
+        searchAndFilters = (LinearLayout) findViewById(R.id.searchAndFilters);
+        layoutFolderHeader = (LinearLayout) findViewById(R.id.layoutFolderHeader);
+        txtCurrentFolder = (TextView) findViewById(R.id.txtCurrentFolder);
+        TextView btnFolderBack = (TextView) findViewById(R.id.btnFolderBack);
+
+        listVideos = (ListView) findViewById(R.id.listVideos);
+        listFolders = (ListView) findViewById(R.id.listFolders);
+        txtEmptyState = (TextView) findViewById(R.id.txtEmptyState);
+        layoutSettings = (ScrollView) findViewById(R.id.layoutSettings);
+
+        editSearch = (EditText) findViewById(R.id.editSearch);
+        chipQuality = (TextView) findViewById(R.id.chipQuality);
+        chipNew = (TextView) findViewById(R.id.chipNew);
+        chipSort = (TextView) findViewById(R.id.chipSort);
+        TextView chipRefresh = (TextView) findViewById(R.id.chipRefresh);
+
+        miniPlayer = (LinearLayout) findViewById(R.id.miniPlayer);
+        imgMiniThumb = (ImageView) findViewById(R.id.imgMiniThumb);
+        txtMiniTitle = (TextView) findViewById(R.id.txtMiniTitle);
+        ImageButton btnMiniPlay = (ImageButton) findViewById(R.id.btnMiniPlay);
+        ImageButton btnMiniNext = (ImageButton) findViewById(R.id.btnMiniNext);
+        ImageButton btnMiniClose = (ImageButton) findViewById(R.id.btnMiniClose);
+
+        ImageButton btnPick = (ImageButton) findViewById(R.id.btnPickFile);
+        ImageButton btnProfile = (ImageButton) findViewById(R.id.btnProfile);
+
+        iconTabHome = (ImageView) findViewById(R.id.iconTabHome);
+        iconTabFolders = (ImageView) findViewById(R.id.iconTabFolders);
+        iconTabFavorites = (ImageView) findViewById(R.id.iconTabFavorites);
+        iconTabSettings = (ImageView) findViewById(R.id.iconTabSettings);
+
+        txtTabHome = (TextView) findViewById(R.id.txtTabHome);
+        txtTabFolders = (TextView) findViewById(R.id.txtTabFolders);
+        txtTabFavorites = (TextView) findViewById(R.id.txtTabFavorites);
+        txtTabSettings = (TextView) findViewById(R.id.txtTabSettings);
+
+        dotTabHome = findViewById(R.id.dotTabHome);
+        dotTabFolders = findViewById(R.id.dotTabFolders);
+        dotTabFavorites = findViewById(R.id.dotTabFavorites);
+        dotTabSettings = findViewById(R.id.dotTabSettings);
+        bottomDockWrap = (FrameLayout) findViewById(R.id.bottomDockWrap);
+        tabGlassPill = findViewById(R.id.tabGlassPill);
+        tabViews = new View[]{
+                findViewById(R.id.tabHome),
+                findViewById(R.id.tabFolders),
+                findViewById(R.id.tabFavorites),
+                findViewById(R.id.tabSettings)
+        };
+        bottomDockWrap.post(new Runnable() {
+            @Override public void run() {
+                moveTabPill(currentTab, false);
+            }
+        });
+
+        txtAspectVal = (TextView) findViewById(R.id.txtAspectVal);
+        txtAutoRotateVal = (TextView) findViewById(R.id.txtAutoRotateVal);
+        txtSeekStepVal = (TextView) findViewById(R.id.txtSeekStepVal);
+        txtDefaultSpeedVal = (TextView) findViewById(R.id.txtDefaultSpeedVal);
+
+        swPipTrack = (FrameLayout) findViewById(R.id.swPipTrack);
+        swPipThumb = findViewById(R.id.swPipThumb);
+        swResumeTrack = (FrameLayout) findViewById(R.id.swResumeTrack);
+        swResumeThumb = findViewById(R.id.swResumeThumb);
+        swGesturesTrack = (FrameLayout) findViewById(R.id.swGesturesTrack);
+        swGesturesThumb = findViewById(R.id.swGesturesThumb);
+
+        if (Build.VERSION.SDK_INT >= 21) {
+            imgMiniThumb.setClipToOutline(true);
+        }
+
+        SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+        Set<String> savedFavs = sp.getStringSet(KEY_FAVS, null);
+        if (savedFavs != null) {
+            favoriteUris.addAll(savedFavs);
+        }
+
+        adapter = new VideoAdapter();
+        listVideos.setAdapter(adapter);
+
+        folderAdapter = new FolderAdapter();
+        listFolders.setAdapter(folderAdapter);
+
+        String savedUri = sp.getString("last_uri", null);
+        String savedTitle = sp.getString("last_title", null);
+        long savedId = sp.getLong("last_id", -1);
+        if (savedUri != null) {
+            lastPlayedUri = Uri.parse(savedUri);
+            txtMiniTitle.setText(savedTitle != null ? savedTitle : "Последнее видео");
+            miniPlayer.setVisibility(View.VISIBLE);
+            loadMiniThumb(savedId);
+        }
+
+        findViewById(R.id.tabHome).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { switchTab(TAB_HOME); }
+        });
+        findViewById(R.id.tabFolders).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { switchTab(TAB_FOLDERS); }
+        });
+        findViewById(R.id.tabFavorites).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { switchTab(TAB_FAVORITES); }
+        });
+        findViewById(R.id.tabSettings).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { switchTab(TAB_SETTINGS); }
+        });
+
+        btnFolderBack.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                selectedFolderPath = null;
+                refreshTabContent(0);
+            }
+        });
+
+        listFolders.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+                FolderItem folder = folderItems.get(position);
+                selectedFolderPath = folder.path;
+                txtCurrentFolder.setText(folder.name);
+                refreshTabContent(0);
+            }
+        });
+
+        btnPick.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("video/*");
+                startActivityForResult(i, REQ_PICK);
+            }
+        });
+
+        btnProfile.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { showAboutDialog(); }
+        });
+
+        editSearch.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                searchQuery = s.toString().toLowerCase(Locale.getDefault()).trim();
+                applyFilter();
+            }
+            @Override public void afterTextChanged(Editable s) {}
+        });
+
+        chipQuality.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                PopupMenu menu = new PopupMenu(MainActivity.this, v);
+                menu.getMenu().add(0, 0, 0, "Все разрешения");
+                menu.getMenu().add(0, 2160, 1, "4K (2160p)");
+                menu.getMenu().add(0, 1080, 2, "Full HD (1080p)");
+                menu.getMenu().add(0, 720, 3, "HD (720p)");
+                menu.getMenu().add(0, 480, 4, "SD (480p)");
+                menu.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() {
+                    @Override
+                    public boolean onMenuItemClick(MenuItem item) {
+                        qualityFilter = item.getItemId();
+                        if (qualityFilter == 0) chipQuality.setText("Все ▾");
+                        else if (qualityFilter == 2160) chipQuality.setText("4K ▾");
+                        else if (qualityFilter == 720) chipQuality.setText("HD ▾");
+                        else chipQuality.setText(qualityFilter + "p ▾");
+                        applyFilter();
+                        return true;
+                    }
+                });
+                menu.show();
+            }
+        });
+
+        chipNew.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                onlyNew = !onlyNew;
+                chipNew.setBackgroundResource(onlyNew ? R.drawable.bg_chip_active : R.drawable.bg_chip);
+                chipNew.setTextColor(onlyNew ? 0xFFE59A38 : 0xFFC7C7CC);
+                applyFilter();
+            }
+        });
+
+        chipSort.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sortBySize = !sortBySize;
+                chipSort.setBackgroundResource(sortBySize ? R.drawable.bg_chip_active : R.drawable.bg_chip);
+                chipSort.setTextColor(sortBySize ? 0xFFE59A38 : 0xFFC7C7CC);
+                applyFilter();
+            }
+        });
+
+        chipRefresh.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { checkPermissionAndLoad(); }
+        });
+
+        btnMiniPlay.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (lastPlayedUri != null) {
+                    openPlayer(lastPlayedUri, txtMiniTitle.getText().toString(), -1, lastPlayedIndex);
+                }
+            }
+        });
+
+        btnMiniNext.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (!shownVideos.isEmpty()) {
+                    lastPlayedIndex = (lastPlayedIndex + 1) % shownVideos.size();
+                    VideoItem next = shownVideos.get(lastPlayedIndex);
+                    openPlayer(next.uri, next.title, next.id, lastPlayedIndex);
+                }
+            }
+        });
+
+        btnMiniClose.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                miniPlayer.animate().alpha(0f).setDuration(180).withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        miniPlayer.setVisibility(View.GONE);
+                        miniPlayer.setAlpha(1f);
+                    }
+                }).start();
+            }
+        });
+
+        applySpringPress(findViewById(R.id.tabHome));
+        applySpringPress(findViewById(R.id.tabFolders));
+        applySpringPress(findViewById(R.id.tabFavorites));
+        applySpringPress(findViewById(R.id.tabSettings));
+        applySpringPress(btnMiniPlay);
+        applySpringPress(btnMiniNext);
+        applySpringPress(btnMiniClose);
+        applySpringPress(chipQuality);
+        applySpringPress(chipNew);
+        applySpringPress(chipSort);
+        applySpringPress(chipRefresh);
+        applySpringPress(btnPick);
+        applySpringPress(btnProfile);
+
+        setupSettingsRows();
+        switchTab(TAB_HOME);
+        checkPermissionAndLoad();
+    }
+
+    private void showAboutDialog() {
+        long totalBytes = 0;
+        for (int i = 0; i < allVideos.size(); i++) {
+            totalBytes += allVideos.get(i).sizeBytes;
+        }
+        String msg = "Видео в библиотеке: " + allVideos.size()
+                + "\nВ избранном: " + favoriteUris.size()
+                + "\nПапок: " + folderItems.size()
+                + "\nОбщий размер: " + formatSize(totalBytes)
+                + "\n\nLuvex v1.0";
+        new AlertDialog.Builder(MainActivity.this)
+                .setTitle("О приложении Luvex")
+                .setMessage(msg)
+                .setPositiveButton("Ок", null)
+                .show();
+    }
+
+    private void setupSettingsRows() {
+        updateSettingsLabels();
+
+        findViewById(R.id.rowAspect).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+                int cur = sp.getInt("pref_aspect", 0);
+                sp.edit().putInt("pref_aspect", (cur + 1) % 4).apply();
+                updateSettingsLabels();
+            }
+        });
+
+        findViewById(R.id.rowAutoRotate).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+                int cur = sp.getInt("pref_autorotate", 0);
+                sp.edit().putInt("pref_autorotate", (cur + 1) % 3).apply();
+                updateSettingsLabels();
+            }
+        });
+
+        findViewById(R.id.rowPip).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+                boolean cur = sp.getBoolean("pref_pip", true);
+                sp.edit().putBoolean("pref_pip", !cur).apply();
+                updateSettingsLabels();
+            }
+        });
+
+        findViewById(R.id.rowSeekStep).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+                int cur = sp.getInt("pref_seek_step", 10);
+                int next = (cur == 5) ? 10 : (cur == 10 ? 15 : 5);
+                sp.edit().putInt("pref_seek_step", next).apply();
+                updateSettingsLabels();
+            }
+        });
+
+        findViewById(R.id.rowDefaultSpeed).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+                int cur = sp.getInt("pref_speed_idx", 0);
+                sp.edit().putInt("pref_speed_idx", (cur + 1) % 5).apply();
+                updateSettingsLabels();
+            }
+        });
+
+        findViewById(R.id.rowResume).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+                boolean cur = sp.getBoolean("pref_remember_pos", true);
+                sp.edit().putBoolean("pref_remember_pos", !cur).apply();
+                updateSettingsLabels();
+            }
+        });
+
+        findViewById(R.id.rowGestures).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+                boolean cur = sp.getBoolean("pref_gestures", true);
+                sp.edit().putBoolean("pref_gestures", !cur).apply();
+                updateSettingsLabels();
+            }
+        });
+
+        findViewById(R.id.rowClearHistory).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+                SharedPreferences.Editor ed = sp.edit();
+                Map<String, ?> all = sp.getAll();
+                for (String k : all.keySet()) {
+                    if (k.startsWith("pos_") || k.startsWith("last_")) {
+                        ed.remove(k);
+                    }
+                }
+                ed.apply();
+                lastPlayedUri = null;
+                miniPlayer.setVisibility(View.GONE);
+                adapter.notifyDataSetChanged();
+                Toast.makeText(MainActivity.this, "История просмотров очищена", Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        findViewById(R.id.rowSupport).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(MainActivity.this, SupportActivity.class));
+                overridePendingTransition(R.anim.frost_enter, R.anim.frost_pop_exit);
+            }
+        });
+
+        findViewById(R.id.rowBugReport).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { SupportActivity.showBugReportDialog(MainActivity.this); }
+        });
+
+        findViewById(R.id.rowDonate).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { SupportActivity.showDonateDialog(MainActivity.this); }
+        });
+
+        findViewById(R.id.rowTerms).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { SupportActivity.showTermsDialog(MainActivity.this); }
+        });
+
+        findViewById(R.id.rowPrivacy).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { SupportActivity.showPrivacyDialog(MainActivity.this); }
+        });
+
+        findViewById(R.id.rowAbout).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { showAboutDialog(); }
+        });
+    }
+
+    private void updateSettingsLabels() {
+        SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+
+        int aspect = sp.getInt("pref_aspect", 0);
+        String[] aspectNames = {"Оригинал ›", "Во весь экран ›", "16:9 ›", "21:9 ›"};
+        txtAspectVal.setText(aspectNames[aspect % aspectNames.length]);
+
+        int rot = sp.getInt("pref_autorotate", 0);
+        String[] rotNames = {"По датчику ›", "Горизонтально ›", "Как сейчас ›"};
+        txtAutoRotateVal.setText(rotNames[rot % rotNames.length]);
+
+        int step = sp.getInt("pref_seek_step", 10);
+        txtSeekStepVal.setText(step + " сек ›");
+
+        int speedIdx = sp.getInt("pref_speed_idx", 0);
+        String[] speedNames = {"1.0x ›", "1.25x ›", "1.5x ›", "2.0x ›", "0.75x ›"};
+        txtDefaultSpeedVal.setText(speedNames[speedIdx % speedNames.length]);
+
+        setSwitchState(swPipTrack, swPipThumb, sp.getBoolean("pref_pip", true));
+        setSwitchState(swResumeTrack, swResumeThumb, sp.getBoolean("pref_remember_pos", true));
+        setSwitchState(swGesturesTrack, swGesturesThumb, sp.getBoolean("pref_gestures", true));
+    }
+
+    private void setSwitchState(FrameLayout track, View thumb, boolean on) {
+        track.setBackgroundResource(on ? R.drawable.bg_switch_on : R.drawable.bg_switch_off);
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) thumb.getLayoutParams();
+        lp.gravity = (on ? Gravity.END : Gravity.START) | Gravity.CENTER_VERTICAL;
+        thumb.setLayoutParams(lp);
+    }
+
+    private void switchTab(int tab) {
+        int prevTab = currentTab;
+        currentTab = tab;
+        selectedFolderPath = null;
+
+        setTabVisual(iconTabHome, txtTabHome, dotTabHome, tab == TAB_HOME);
+        setTabVisual(iconTabFolders, txtTabFolders, dotTabFolders, tab == TAB_FOLDERS);
+        setTabVisual(iconTabFavorites, txtTabFavorites, dotTabFavorites, tab == TAB_FAVORITES);
+        setTabVisual(iconTabSettings, txtTabSettings, dotTabSettings, tab == TAB_SETTINGS);
+        moveTabPill(tab, true);
+
+        if (tab == TAB_HOME) txtHeaderTitle.setText("Luvex");
+        else if (tab == TAB_FOLDERS) txtHeaderTitle.setText("Папки");
+        else if (tab == TAB_FAVORITES) txtHeaderTitle.setText("Избранные");
+        else txtHeaderTitle.setText("Настройки");
+
+        int dir = (tab > prevTab) ? 1 : (tab < prevTab ? -1 : 0);
+        refreshTabContent(dir);
+    }
+
+    private void setTabVisual(ImageView icon, TextView txt, View dot, boolean active) {
+        int color = active ? 0xFFE59A38 : 0xFF8E8E93;
+        icon.setColorFilter(color);
+        txt.setTextColor(color);
+        txt.setTypeface(Typeface.create("sans-serif-medium", active ? Typeface.BOLD : Typeface.NORMAL));
+        if (active) {
+            if (dot.getVisibility() != View.VISIBLE) {
+                dot.setVisibility(View.VISIBLE);
+                dot.setScaleX(0f);
+                dot.setScaleY(0f);
+                dot.animate().scaleX(1f).scaleY(1f).setDuration(240)
+                        .setInterpolator(new OvershootInterpolator(2.2f)).start();
+            }
+        } else {
+            dot.setVisibility(View.INVISIBLE);
+        }
+    }
+
+    private void refreshTabContent(int slideDir) {
+        if (currentTab == TAB_SETTINGS) {
+            searchAndFilters.setVisibility(View.GONE);
+            layoutFolderHeader.setVisibility(View.GONE);
+            listVideos.setVisibility(View.GONE);
+            listFolders.setVisibility(View.GONE);
+            txtEmptyState.setVisibility(View.GONE);
+            layoutSettings.setVisibility(View.VISIBLE);
+            animateSlideIn(layoutSettings, slideDir);
+            return;
+        }
+
+        layoutSettings.setVisibility(View.GONE);
+
+        if (currentTab == TAB_FOLDERS && selectedFolderPath == null) {
+            searchAndFilters.setVisibility(View.GONE);
+            layoutFolderHeader.setVisibility(View.GONE);
+            listVideos.setVisibility(View.GONE);
+            listFolders.setVisibility(View.VISIBLE);
+            animateSlideIn(listFolders, slideDir);
+            txtEmptyState.setVisibility(folderItems.isEmpty() ? View.VISIBLE : View.GONE);
+            if (folderItems.isEmpty()) txtEmptyState.setText("Папки с видео не найдены");
+            folderAdapter.notifyDataSetChanged();
+            return;
+        }
+
+        listFolders.setVisibility(View.GONE);
+        listVideos.setVisibility(View.VISIBLE);
+        animateSlideIn(listVideos, slideDir);
+        if (currentTab == TAB_FOLDERS && selectedFolderPath != null) {
+            searchAndFilters.setVisibility(View.GONE);
+            layoutFolderHeader.setVisibility(View.VISIBLE);
+        } else {
+            layoutFolderHeader.setVisibility(View.GONE);
+            searchAndFilters.setVisibility(View.VISIBLE);
+        }
+        applyFilter();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (adapter != null) adapter.notifyDataSetChanged();
+    }
+
+    private void loadMiniThumb(final long videoId) {
+        if (videoId <= 0) return;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final Bitmap bmp = MediaStore.Video.Thumbnails.getThumbnail(
+                        getContentResolver(), videoId, MediaStore.Video.Thumbnails.MINI_KIND, null);
+                imgMiniThumb.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (bmp != null) imgMiniThumb.setImageBitmap(bmp);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void checkPermissionAndLoad() {
+        String perm = (Build.VERSION.SDK_INT >= 33)
+                ? "android.permission.READ_MEDIA_VIDEO"
+                : "android.permission.READ_EXTERNAL_STORAGE";
+
+        if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{perm}, REQ_PERM);
+            return;
+        }
+        loadVideos();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        if (requestCode == REQ_PERM && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            loadVideos();
+        } else {
+            Toast.makeText(this, "Разрешите доступ к видео или выберите файл значком папки", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_PICK && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            openPlayer(data.getData(), "Выбранное видео", -1, -1);
+        } else if (requestCode == REQ_DELETE && resultCode == RESULT_OK) {
+            if (pendingActionItem != null) {
+                cleanupDeletedItem(pendingActionItem.uri.toString());
+                pendingActionItem = null;
+            }
+            Toast.makeText(this, "Видео удалено", Toast.LENGTH_SHORT).show();
+            loadVideos();
+        } else if (requestCode == REQ_RENAME && resultCode == RESULT_OK) {
+            if (pendingActionItem != null && pendingRenameDisplay != null) {
+                executeRename(pendingActionItem, pendingRenameDisplay, false);
+                pendingActionItem = null;
+                pendingRenameDisplay = null;
+            }
+        }
+    }
+
+    private void openPlayer(Uri uri, String title, long videoId, int pos) {
+        lastPlayedUri = uri;
+        String safeTitle = (title != null) ? title : "Видео";
+        txtMiniTitle.setText(safeTitle);
+        if (miniPlayer.getVisibility() != View.VISIBLE) {
+            miniPlayer.setAlpha(0f);
+            miniPlayer.setTranslationY(48f);
+            miniPlayer.setVisibility(View.VISIBLE);
+            miniPlayer.animate().alpha(1f).translationY(0f).setDuration(280)
+                    .setInterpolator(new OvershootInterpolator(1.2f)).start();
+        }
+        loadMiniThumb(videoId);
+
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putString("last_uri", uri.toString())
+                .putString("last_title", safeTitle)
+                .putLong("last_id", videoId)
+                .apply();
+
+        Intent intent = new Intent(this, PlayerActivity.class);
+        intent.putExtra("video_uri", uri.toString());
+        intent.putExtra("video_title", safeTitle);
+        if (pos >= 0 && !shownVideos.isEmpty()) {
+            ArrayList<String> uris = new ArrayList<String>();
+            ArrayList<String> titles = new ArrayList<String>();
+            for (int i = 0; i < shownVideos.size(); i++) {
+                uris.add(shownVideos.get(i).uri.toString());
+                titles.add(shownVideos.get(i).title);
+            }
+            intent.putStringArrayListExtra("playlist_uris", uris);
+            intent.putStringArrayListExtra("playlist_titles", titles);
+            intent.putExtra("playlist_index", pos);
+        }
+        startActivity(intent);
+        overridePendingTransition(R.anim.frost_enter, R.anim.frost_pop_exit);
+    }
+
+    private void loadVideos() {
+        allVideos.clear();
+        folderItems.clear();
+        Map<String, FolderItem> folderMap = new HashMap<String, FolderItem>();
+
+        long nowSec = System.currentTimeMillis() / 1000L;
+        String[] proj = {
+                MediaStore.Video.Media._ID,
+                MediaStore.Video.Media.DISPLAY_NAME,
+                MediaStore.Video.Media.DURATION,
+                MediaStore.Video.Media.SIZE,
+                MediaStore.Video.Media.HEIGHT,
+                MediaStore.Video.Media.DATE_ADDED,
+                MediaStore.Video.Media.DATA
+        };
+
+        Cursor cursor = null;
+        try {
+            cursor = getContentResolver().query(
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                    proj, null, null,
+                    MediaStore.Video.Media.DATE_ADDED + " DESC"
+            );
+
+            if (cursor != null) {
+                while (cursor.moveToNext()) {
+                    VideoItem item = new VideoItem();
+                    item.id = cursor.getLong(0);
+                    item.title = cursor.getString(1);
+                    if (item.title == null) item.title = "Video";
+                    item.durMs = cursor.getLong(2);
+                    item.sizeBytes = cursor.getLong(3);
+                    item.height = cursor.getInt(4);
+                    item.dateAddedSec = cursor.getLong(5);
+                    item.path = cursor.getString(6);
+                    if (item.path == null) item.path = "";
+
+                    File parent = (item.path.length() > 0) ? new File(item.path).getParentFile() : null;
+                    item.folderPath = (parent != null) ? parent.getAbsolutePath() : "/Видео";
+                    item.folderName = (parent != null && parent.getName().length() > 0) ? parent.getName() : "Видео";
+
+                    item.isNew = (nowSec - item.dateAddedSec) < (48 * 3600);
+                    item.duration = formatDuration(item.durMs);
+                    String res = (item.height > 0) ? (item.height + "p") : "HD";
+                    item.info = res + " • " + formatSize(item.sizeBytes);
+                    item.uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, item.id);
+                    allVideos.add(item);
+
+                    FolderItem f = folderMap.get(item.folderPath);
+                    if (f == null) {
+                        f = new FolderItem();
+                        f.path = item.folderPath;
+                        f.name = item.folderName;
+                        folderMap.put(item.folderPath, f);
+                    }
+                    f.count++;
+                    f.totalBytes += item.sizeBytes;
+                }
+            }
+        } catch (Exception e) {
+            Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+
+        folderItems.addAll(folderMap.values());
+        Collections.sort(folderItems, new Comparator<FolderItem>() {
+            @Override
+            public int compare(FolderItem a, FolderItem b) {
+                return a.name.compareToIgnoreCase(b.name);
+            }
+        });
+
+        refreshTabContent(0);
+    }
+
+    private void applyFilter() {
+        shownVideos.clear();
+        for (int i = 0; i < allVideos.size(); i++) {
+            VideoItem item = allVideos.get(i);
+            if (currentTab == TAB_FAVORITES && !favoriteUris.contains(item.uri.toString())) continue;
+            if (currentTab == TAB_FOLDERS && selectedFolderPath != null && !selectedFolderPath.equals(item.folderPath)) continue;
+
+            if (currentTab != TAB_FOLDERS) {
+                if (qualityFilter == 2160 && item.height < 2000) continue;
+                if (qualityFilter == 1080 && (item.height < 1000 || item.height >= 2000)) continue;
+                if (qualityFilter == 720 && (item.height < 680 || item.height >= 1000)) continue;
+                if (qualityFilter == 480 && (item.height <= 0 || item.height >= 680)) continue;
+                if (onlyNew && !item.isNew) continue;
+                if (searchQuery.length() > 0 && !item.title.toLowerCase(Locale.getDefault()).contains(searchQuery)) {
+                    continue;
+                }
+            }
+            shownVideos.add(item);
+        }
+        if (sortBySize) {
+            Collections.sort(shownVideos, new Comparator<VideoItem>() {
+                @Override
+                public int compare(VideoItem a, VideoItem b) {
+                    return Long.compare(b.sizeBytes, a.sizeBytes);
+                }
+            });
+        }
+        adapter.notifyDataSetChanged();
+
+        if (currentTab == TAB_HOME || currentTab == TAB_FAVORITES || (currentTab == TAB_FOLDERS && selectedFolderPath != null)) {
+            if (shownVideos.isEmpty()) {
+                txtEmptyState.setVisibility(View.VISIBLE);
+                txtEmptyState.setText(currentTab == TAB_FAVORITES
+                        ? "Нажмите на сердечко на видео,\nчтобы добавить в Избранное"
+                        : "Видео не найдены");
+            } else {
+                txtEmptyState.setVisibility(View.GONE);
+            }
+        }
+    }
+
+    private void toggleFavorite(String uriStr) {
+        if (favoriteUris.contains(uriStr)) {
+            favoriteUris.remove(uriStr);
+        } else {
+            favoriteUris.add(uriStr);
+        }
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putStringSet(KEY_FAVS, new HashSet<String>(favoriteUris))
+                .apply();
+        if (currentTab == TAB_FAVORITES) {
+            applyFilter();
+        } else {
+            adapter.notifyDataSetChanged();
+        }
+    }
+
+    private String formatSize(long bytes) {
+        double mb = bytes / (1024.0 * 1024.0);
+        if (mb >= 1024.0) {
+            return String.format(Locale.US, "%.1f ГБ", mb / 1024.0);
+        }
+        return String.format(Locale.US, "%.1f МБ", mb);
+    }
+
+    private String formatDuration(long ms) {
+        long sec = ms / 1000;
+        long h = sec / 3600;
+        long m = (sec % 3600) / 60;
+        long s = sec % 60;
+        if (h > 0) return String.format(Locale.US, "%02d:%02d:%02d", h, m, s);
+        return String.format(Locale.US, "%02d:%02d", m, s);
+    }
+
+    private void showVideoOptionsDialog(final VideoItem item, final int pos) {
+        final String uriStr = item.uri.toString();
+        SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+        int savedPos = sp.getInt("pos_" + uriStr, 0);
+        boolean isFav = favoriteUris.contains(uriStr);
+
+        final List<String> labels = new ArrayList<String>();
+        final List<Integer> actions = new ArrayList<Integer>();
+
+        labels.add(savedPos > 2000 ? ("▶ Продолжить с " + formatDuration(savedPos)) : "▶ Воспроизвести");
+        actions.add(0);
+
+        labels.add(isFav ? "☆ Убрать из избранного" : "★ Добавить в избранное");
+        actions.add(1);
+
+        labels.add("✎ Переименовать");
+        actions.add(2);
+
+        labels.add("↗ Поделиться");
+        actions.add(3);
+
+        if (savedPos > 2000) {
+            labels.add("↺ Сбросить позицию просмотра");
+            actions.add(4);
+        }
+
+        labels.add("ℹ Свойства файла");
+        actions.add(5);
+
+        labels.add("✕ Удалить видео");
+        actions.add(6);
+
+        new AlertDialog.Builder(MainActivity.this)
+                .setTitle(item.title)
+                .setItems(labels.toArray(new String[0]), new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        int act = actions.get(which);
+                        if (act == 0) {
+                            lastPlayedIndex = pos;
+                            openPlayer(item.uri, item.title, item.id, pos);
+                        } else if (act == 1) {
+                            toggleFavorite(uriStr);
+                        } else if (act == 2) {
+                            promptRename(item);
+                        } else if (act == 3) {
+                            shareVideo(item);
+                        } else if (act == 4) {
+                            getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove("pos_" + uriStr).apply();
+                            adapter.notifyDataSetChanged();
+                            Toast.makeText(MainActivity.this, "Позиция сброшена", Toast.LENGTH_SHORT).show();
+                        } else if (act == 5) {
+                            new AlertDialog.Builder(MainActivity.this)
+                                    .setTitle("Свойства файла")
+                                    .setMessage("Имя: " + item.title
+                                            + "\nКачество и размер: " + item.info
+                                            + "\nДлительность: " + item.duration
+                                            + "\nПапка: " + item.folderName
+                                            + "\nПуть: " + item.path)
+                                    .setPositiveButton("Ок", null)
+                                    .show();
+                        } else if (act == 6) {
+                            promptDelete(item);
+                        }
+                    }
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private void shareVideo(VideoItem item) {
+        try {
+            Intent share = new Intent(Intent.ACTION_SEND);
+            share.setType("video/*");
+            share.putExtra(Intent.EXTRA_STREAM, item.uri);
+            share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(share, "Поделиться видео"));
+        } catch (Exception e) {
+            Toast.makeText(this, "Не удалось поделиться файлом", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void promptRename(final VideoItem item) {
+        String curName = item.title != null ? item.title : "";
+        int dot = curName.lastIndexOf('.');
+        final String base = (dot > 0) ? curName.substring(0, dot) : curName;
+        final String ext = (dot > 0) ? curName.substring(dot) : "";
+
+        final EditText input = new EditText(this);
+        input.setText(base);
+        input.setSelection(base.length());
+        int pad = Math.round(18 * getResources().getDisplayMetrics().density);
+        FrameLayout wrap = new FrameLayout(this);
+        wrap.setPadding(pad, pad / 2, pad, 0);
+        wrap.addView(input);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Переименовать видео")
+                .setView(wrap)
+                .setPositiveButton("Сохранить", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        String typed = input.getText().toString().trim();
+                        if (typed.isEmpty()) return;
+                        String finalName = (ext.length() > 0 && !typed.contains(".")) ? (typed + ext) : typed;
+                        executeRename(item, finalName, true);
+                    }
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private void executeRename(VideoItem item, String newDisplayName, boolean askPermissionIfNeeded) {
+        try {
+            ContentValues cv = new ContentValues();
+            cv.put(MediaStore.Video.Media.DISPLAY_NAME, newDisplayName);
+            int rows = getContentResolver().update(item.uri, cv, null, null);
+            if (rows > 0) {
+                Toast.makeText(this, "Переименовано", Toast.LENGTH_SHORT).show();
+                loadVideos();
+                return;
+            }
+        } catch (SecurityException se) {
+            if (askPermissionIfNeeded) {
+                try {
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        pendingActionItem = item;
+                        pendingRenameDisplay = newDisplayName;
+                        PendingIntent pi = MediaStore.createWriteRequest(
+                                getContentResolver(), Collections.singletonList(item.uri));
+                        startIntentSenderForResult(pi.getIntentSender(), REQ_RENAME, null, 0, 0, 0);
+                        return;
+                    } else if (Build.VERSION.SDK_INT == 29 && se instanceof RecoverableSecurityException) {
+                        pendingActionItem = item;
+                        pendingRenameDisplay = newDisplayName;
+                        RecoverableSecurityException rse = (RecoverableSecurityException) se;
+                        startIntentSenderForResult(
+                                rse.getUserAction().getActionIntent().getIntentSender(),
+                                REQ_RENAME, null, 0, 0, 0);
+                        return;
+                    }
+                } catch (Exception ignored) {}
+            }
+        } catch (Exception ignored) {}
+        Toast.makeText(this, "Не удалось переименовать файл", Toast.LENGTH_SHORT).show();
+    }
+
+    private void promptDelete(final VideoItem item) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                pendingActionItem = item;
+                PendingIntent pi = MediaStore.createDeleteRequest(
+                        getContentResolver(), Collections.singletonList(item.uri));
+                startIntentSenderForResult(pi.getIntentSender(), REQ_DELETE, null, 0, 0, 0);
+                return;
+            } catch (Exception e) {
+                Toast.makeText(this, "Не удалось запросить удаление", Toast.LENGTH_SHORT).show();
+                return;
+            }
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Удалить видео?")
+                .setMessage(item.title)
+                .setPositiveButton("Удалить", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        try {
+                            int rows = getContentResolver().delete(item.uri, null, null);
+                            if (rows > 0) {
+                                cleanupDeletedItem(item.uri.toString());
+                                Toast.makeText(MainActivity.this, "Видео удалено", Toast.LENGTH_SHORT).show();
+                                loadVideos();
+                                return;
+                            }
+                        } catch (SecurityException se) {
+                            if (Build.VERSION.SDK_INT == 29 && se instanceof RecoverableSecurityException) {
+                                try {
+                                    pendingActionItem = item;
+                                    RecoverableSecurityException rse = (RecoverableSecurityException) se;
+                                    startIntentSenderForResult(
+                                            rse.getUserAction().getActionIntent().getIntentSender(),
+                                            REQ_DELETE, null, 0, 0, 0);
+                                    return;
+                                } catch (Exception ignored) {}
+                            }
+                        } catch (Exception ignored) {}
+                        Toast.makeText(MainActivity.this, "Не удалось удалить файл", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private void cleanupDeletedItem(String uriStr) {
+        favoriteUris.remove(uriStr);
+        SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+        SharedPreferences.Editor ed = sp.edit();
+        ed.remove("pos_" + uriStr);
+        ed.putStringSet(KEY_FAVS, new HashSet<String>(favoriteUris));
+        if (lastPlayedUri != null && uriStr.equals(lastPlayedUri.toString())) {
+            lastPlayedUri = null;
+            ed.remove("last_uri").remove("last_title").remove("last_id");
+            miniPlayer.setVisibility(View.GONE);
+        }
+        ed.apply();
+    }
+
+    private void moveTabPill(int tabIndex, boolean animate) {
+        if (bottomDockWrap == null || tabGlassPill == null || tabViews == null) return;
+        int innerW = bottomDockWrap.getWidth() - bottomDockWrap.getPaddingLeft() - bottomDockWrap.getPaddingRight();
+        if (innerW <= 0) return;
+        float tabW = innerW / 4f;
+        ViewGroup.LayoutParams lp = tabGlassPill.getLayoutParams();
+        if (lp.width != Math.round(tabW)) {
+            lp.width = Math.round(tabW);
+            tabGlassPill.setLayoutParams(lp);
+        }
+        float targetX = tabIndex * tabW;
+        if (animate) {
+            tabGlassPill.animate().translationX(targetX).setDuration(300)
+                    .setInterpolator(new OvershootInterpolator(1.05f)).start();
+        } else {
+            tabGlassPill.setTranslationX(targetX);
+        }
+    }
+
+    private void animateSlideIn(View target, int dir) {
+        if (dir == 0) {
+            target.setAlpha(0f);
+            target.animate().alpha(1f).setDuration(200)
+                    .setInterpolator(new DecelerateInterpolator(1.5f)).start();
+            return;
+        }
+        float offset = dir * 36f * getResources().getDisplayMetrics().density;
+        target.setTranslationX(offset);
+        target.setAlpha(0f);
+        target.animate().translationX(0f).alpha(1f).setDuration(250)
+                .setInterpolator(new DecelerateInterpolator(1.8f)).start();
+    }
+
+    private void applySpringPress(final View v) {
+        if (v == null) return;
+        v.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View view, MotionEvent event) {
+                int act = event.getActionMasked();
+                if (act == MotionEvent.ACTION_DOWN) {
+                    view.animate().scaleX(0.93f).scaleY(0.93f).setDuration(90)
+                            .setInterpolator(new DecelerateInterpolator()).start();
+                } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(200)
+                            .setInterpolator(new OvershootInterpolator(1.8f)).start();
+                }
+                return false;
+            }
+        });
+    }
+
+    class FolderAdapter extends BaseAdapter {
+        @Override public int getCount() { return folderItems.size(); }
+        @Override public Object getItem(int pos) { return folderItems.get(pos); }
+        @Override public long getItemId(int pos) { return pos; }
+
+        @Override
+        public View getView(int pos, View convertView, ViewGroup parent) {
+            if (convertView == null) {
+                convertView = LayoutInflater.from(MainActivity.this).inflate(R.layout.item_folder, parent, false);
+            }
+            FolderItem item = folderItems.get(pos);
+            ((TextView) convertView.findViewById(R.id.txtFolderName)).setText(item.name);
+            ((TextView) convertView.findViewById(R.id.txtFolderInfo)).setText(item.count + " видео • " + formatSize(item.totalBytes));
+            return convertView;
+        }
+    }
+
+    class VideoAdapter extends BaseAdapter {
+        @Override public int getCount() { return shownVideos.size(); }
+        @Override public Object getItem(int pos) { return shownVideos.get(pos); }
+        @Override public long getItemId(int pos) { return pos; }
+
+        @Override
+        public View getView(final int pos, View convertView, ViewGroup parent) {
+            if (convertView == null) {
+                convertView = LayoutInflater.from(MainActivity.this).inflate(R.layout.item_video, parent, false);
+            }
+            final VideoItem item = shownVideos.get(pos);
+            TextView title = (TextView) convertView.findViewById(R.id.txtTitle);
+            TextView info = (TextView) convertView.findViewById(R.id.txtInfo);
+            TextView dur = (TextView) convertView.findViewById(R.id.txtDuration);
+            TextView badgeNew = (TextView) convertView.findViewById(R.id.txtNewBadge);
+            ProgressBar progressWatch = (ProgressBar) convertView.findViewById(R.id.progressWatch);
+            ImageButton btnFavorite = (ImageButton) convertView.findViewById(R.id.btnFavorite);
+            ImageButton btnMore = (ImageButton) convertView.findViewById(R.id.btnMore);
+            final ImageView thumb = (ImageView) convertView.findViewById(R.id.imgThumb);
+
+            if (Build.VERSION.SDK_INT >= 21) {
+                thumb.setClipToOutline(true);
+            }
+
+            final String uriStr = item.uri.toString();
+            boolean isFav = favoriteUris.contains(uriStr);
+            btnFavorite.setImageResource(isFav ? R.drawable.ic_heart_filled : R.drawable.ic_heart);
+            btnFavorite.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    toggleFavorite(uriStr);
+                }
+            });
+
+            SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+            int savedPos = sp.getInt("pos_" + uriStr, 0);
+            if (savedPos > 2000 && item.durMs > 0) {
+                int pct = (int) ((savedPos * 100L) / item.durMs);
+                if (pct < 2) pct = 2;
+                if (pct > 100) pct = 100;
+                progressWatch.setProgress(pct);
+                progressWatch.setVisibility(View.VISIBLE);
+                info.setText(item.info + " • С " + formatDuration(savedPos));
+            } else {
+                progressWatch.setVisibility(View.GONE);
+                info.setText(item.info);
+            }
+
+            title.setText(item.title);
+            dur.setText(item.duration);
+            badgeNew.setVisibility(item.isNew ? View.VISIBLE : View.GONE);
+
+            convertView.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    lastPlayedIndex = pos;
+                    openPlayer(item.uri, item.title, item.id, pos);
+                }
+            });
+
+            btnMore.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showVideoOptionsDialog(item, pos);
+                }
+            });
+
+            thumb.setImageBitmap(null);
+            thumb.setTag(Long.valueOf(item.id));
+
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    final Bitmap bmp = MediaStore.Video.Thumbnails.getThumbnail(
+                            getContentResolver(), item.id, MediaStore.Video.Thumbnails.MINI_KIND, null);
+                    thumb.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (bmp != null && Long.valueOf(item.id).equals(thumb.getTag())) {
+                                thumb.setImageBitmap(bmp);
+                            }
+                        }
+                    });
+                }
+            }).start();
+
+            return convertView;
+        }
+    }
+}
