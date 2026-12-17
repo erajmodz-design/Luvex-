@@ -245,8 +245,8 @@
         android:layout_marginBottom="12dp"
         android:background="@drawable/bg_ios_dock"
         android:clickable="true"
+        android:elevation="14dp"
         android:orientation="vertical"
-        android:clickable="true"
         android:focusable="true"
         android:padding="12dp"
         android:visibility="gone">
