@@ -664,35 +664,64 @@ public class MainActivity extends Activity {
         }
     };
 
-    /** Кадр на 10% длительности (но не позже 30 с), чтобы не попадать на чёрный старт. */
+    /** Позиция кадра: короткие ролики - середина, длинные - 25% (не дальше 10 минут). */
+    private static long pickFrameMs(long durMs) {
+        if (durMs <= 0) return 0;
+        if (durMs <= 60000L) return durMs / 2;
+        if (durMs <= 600000L) return (long) (durMs * 0.30);
+        return Math.min((long) (durMs * 0.25), 600000L);
+    }
+
+    private Bitmap scaleDown(Bitmap frame) {
+        if (frame == null) return null;
+        int w = frame.getWidth(), h = frame.getHeight();
+        if (w > 480) {
+            return Bitmap.createScaledBitmap(frame, 480, Math.max(1, h * 480 / w), true);
+        }
+        return frame;
+    }
+
     private Bitmap extractThumb(long videoId) {
         Bitmap cached = thumbCache.get(videoId);
         if (cached != null) return cached;
         Bitmap result = null;
+        Uri uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, videoId);
+
         MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+        android.os.ParcelFileDescriptor pfd = null;
         try {
-            Uri uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, videoId);
-            mmr.setDataSource(this, uri);
+            pfd = getContentResolver().openFileDescriptor(uri, "r");
+            if (pfd != null) mmr.setDataSource(pfd.getFileDescriptor());
+            else mmr.setDataSource(this, uri);
             long durMs = 0;
             try {
                 String d = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
                 if (d != null) durMs = Long.parseLong(d);
             } catch (Exception ignored) {
             }
-            long targetMs = Math.min((long) (durMs * 0.10), 30000L);
-            Bitmap frame = mmr.getFrameAtTime(targetMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
-            if (frame != null) {
-                int w = frame.getWidth(), h = frame.getHeight();
-                if (w > 480) {
-                    frame = Bitmap.createScaledBitmap(frame, 480, Math.max(1, h * 480 / w), true);
-                }
-                result = frame;
-            }
-        } catch (Throwable ignored) {
+            long targetUs = pickFrameMs(durMs) * 1000L;
+            Bitmap frame = mmr.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            if (frame == null) frame = mmr.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST);
+            if (frame == null) frame = mmr.getFrameAtTime();
+            result = scaleDown(frame);
+        } catch (Throwable t) {
+            android.util.Log.w("Luvex", "frame extract failed for " + videoId, t);
         } finally {
             try {
                 mmr.release();
             } catch (Throwable ignored) {
+            }
+            try {
+                if (pfd != null) pfd.close();
+            } catch (Throwable ignored) {
+            }
+        }
+
+        if (result == null && Build.VERSION.SDK_INT >= 29) {
+            try {
+                result = getContentResolver().loadThumbnail(uri, new android.util.Size(480, 270), null);
+            } catch (Throwable t) {
+                android.util.Log.w("Luvex", "loadThumbnail failed for " + videoId, t);
             }
         }
         if (result == null) {
@@ -1302,6 +1331,8 @@ public class MainActivity extends Activity {
                 thumbPool.execute(new Runnable() {
                     @Override
                     public void run() {
+                        // строка уже переиспользована при прокрутке - не тратим время
+                        if (!Long.valueOf(item.id).equals(thumb.getTag())) return;
                         final Bitmap bmp = extractThumb(item.id);
                         thumb.post(new Runnable() {
                             @Override
