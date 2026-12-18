@@ -216,7 +216,7 @@
                 android:paddingLeft="16dp"
                 android:paddingTop="2dp"
                 android:paddingRight="16dp"
-                android:paddingBottom="104dp" />
+                android:paddingBottom="145dp" />
 
             <ListView
                 android:id="@+id/listFolders"
@@ -228,7 +228,7 @@
                 android:paddingLeft="16dp"
                 android:paddingTop="4dp"
                 android:paddingRight="16dp"
-                android:paddingBottom="104dp"
+                android:paddingBottom="145dp"
                 android:visibility="gone" />
 
             <TextView
@@ -251,7 +251,7 @@
                 android:paddingLeft="16dp"
                 android:paddingTop="4dp"
                 android:paddingRight="16dp"
-                android:paddingBottom="112dp"
+                android:paddingBottom="145dp"
                 android:scrollbars="none"
                 android:visibility="gone">
 
@@ -662,7 +662,7 @@
                                 android:layout_height="30dp"
                                 android:background="@drawable/bg_ios_icon_amber"
                                 android:padding="6dp"
-                                android:src="@drawable/ic_info" />
+                                android:src="@drawable/ic_help" />
 
                             <TextView
                                 android:layout_width="0dp"
@@ -701,7 +701,7 @@
                                 android:layout_height="30dp"
                                 android:background="@drawable/bg_ios_icon_amber"
                                 android:padding="6dp"
-                                android:src="@drawable/ic_info" />
+                                android:src="@drawable/ic_bug" />
 
                             <TextView
                                 android:layout_width="0dp"
@@ -779,7 +779,7 @@
                                 android:layout_height="30dp"
                                 android:background="@drawable/bg_ios_icon_amber"
                                 android:padding="6dp"
-                                android:src="@drawable/ic_info" />
+                                android:src="@drawable/ic_doc" />
 
                             <TextView
                                 android:layout_width="0dp"
@@ -1005,7 +1005,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="Главный"
+                android:text="Главная"
                 android:textColor="#E59A38"
                 android:textSize="11sp"
                 android:textStyle="bold" />

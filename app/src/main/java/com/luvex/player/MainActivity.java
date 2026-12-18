@@ -13,6 +13,10 @@ import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.media.MediaMetadataRetriever;
+import android.util.LruCache;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
@@ -163,8 +167,10 @@ public class MainActivity extends Activity {
         ImageButton btnMiniNext = (ImageButton) findViewById(R.id.btnMiniNext);
         ImageButton btnMiniClose = (ImageButton) findViewById(R.id.btnMiniClose);
 
-        ImageButton btnPick = (ImageButton) findViewById(R.id.btnPickFile);
-        ImageButton btnProfile = (ImageButton) findViewById(R.id.btnProfile);
+        final ImageButton btnPick = (ImageButton) findViewById(R.id.btnPickFile);
+        final ImageButton btnProfile = (ImageButton) findViewById(R.id.btnProfile);
+        headerPick = btnPick;
+        headerProfile = btnProfile;
 
         iconTabHome = (ImageView) findViewById(R.id.iconTabHome);
         iconTabFolders = (ImageView) findViewById(R.id.iconTabFolders);
@@ -561,9 +567,14 @@ public class MainActivity extends Activity {
         thumb.setLayoutParams(lp);
     }
 
+    private ImageButton headerPick, headerProfile;
+
     private void switchTab(int tab) {
         int prevTab = currentTab;
         currentTab = tab;
+        int hdrVis = (tab == TAB_SETTINGS) ? View.GONE : View.VISIBLE;
+        if (headerPick != null) headerPick.setVisibility(hdrVis);
+        if (headerProfile != null) headerProfile.setVisibility(hdrVis);
         selectedFolderPath = null;
 
         setTabVisual(iconTabHome, txtTabHome, dotTabHome, tab == TAB_HOME);
@@ -644,13 +655,63 @@ public class MainActivity extends Activity {
         if (adapter != null) adapter.notifyDataSetChanged();
     }
 
+    private final ExecutorService thumbPool = Executors.newFixedThreadPool(3);
+    private final LruCache<Long, Bitmap> thumbCache = new LruCache<Long, Bitmap>(
+            (int) (Runtime.getRuntime().maxMemory() / 1024 / 16)) {
+        @Override
+        protected int sizeOf(Long key, Bitmap value) {
+            return value.getByteCount() / 1024;
+        }
+    };
+
+    /** Кадр на 10% длительности (но не позже 30 с), чтобы не попадать на чёрный старт. */
+    private Bitmap extractThumb(long videoId) {
+        Bitmap cached = thumbCache.get(videoId);
+        if (cached != null) return cached;
+        Bitmap result = null;
+        MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+        try {
+            Uri uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, videoId);
+            mmr.setDataSource(this, uri);
+            long durMs = 0;
+            try {
+                String d = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+                if (d != null) durMs = Long.parseLong(d);
+            } catch (Exception ignored) {
+            }
+            long targetMs = Math.min((long) (durMs * 0.10), 30000L);
+            Bitmap frame = mmr.getFrameAtTime(targetMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            if (frame != null) {
+                int w = frame.getWidth(), h = frame.getHeight();
+                if (w > 480) {
+                    frame = Bitmap.createScaledBitmap(frame, 480, Math.max(1, h * 480 / w), true);
+                }
+                result = frame;
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            try {
+                mmr.release();
+            } catch (Throwable ignored) {
+            }
+        }
+        if (result == null) {
+            try {
+                result = MediaStore.Video.Thumbnails.getThumbnail(
+                        getContentResolver(), videoId, MediaStore.Video.Thumbnails.MINI_KIND, null);
+            } catch (Throwable ignored) {
+            }
+        }
+        if (result != null) thumbCache.put(videoId, result);
+        return result;
+    }
+
     private void loadMiniThumb(final long videoId) {
         if (videoId <= 0) return;
-        new Thread(new Runnable() {
+        thumbPool.execute(new Runnable() {
             @Override
             public void run() {
-                final Bitmap bmp = MediaStore.Video.Thumbnails.getThumbnail(
-                        getContentResolver(), videoId, MediaStore.Video.Thumbnails.MINI_KIND, null);
+                final Bitmap bmp = extractThumb(videoId);
                 imgMiniThumb.post(new Runnable() {
                     @Override
                     public void run() {
@@ -658,7 +719,7 @@ public class MainActivity extends Activity {
                     }
                 });
             }
-        }).start();
+        });
     }
 
     private void checkPermissionAndLoad() {
@@ -1159,7 +1220,7 @@ public class MainActivity extends Activity {
             }
             FolderItem item = folderItems.get(pos);
             ((TextView) convertView.findViewById(R.id.txtFolderName)).setText(item.name);
-            ((TextView) convertView.findViewById(R.id.txtFolderInfo)).setText(item.count + " видео • " + formatSize(item.totalBytes));
+            ((TextView) convertView.findViewById(R.id.txtFolderInfo)).setText("Файлов: " + item.count + " • " + formatSize(item.totalBytes));
             return convertView;
         }
     }
@@ -1231,24 +1292,28 @@ public class MainActivity extends Activity {
                 }
             });
 
-            thumb.setImageBitmap(null);
+            thumb.setBackgroundResource(R.drawable.thumb_placeholder);
             thumb.setTag(Long.valueOf(item.id));
-
-            new Thread(new Runnable() {
-                @Override
-                public void run() {
-                    final Bitmap bmp = MediaStore.Video.Thumbnails.getThumbnail(
-                            getContentResolver(), item.id, MediaStore.Video.Thumbnails.MINI_KIND, null);
-                    thumb.post(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (bmp != null && Long.valueOf(item.id).equals(thumb.getTag())) {
-                                thumb.setImageBitmap(bmp);
+            Bitmap cachedBmp = thumbCache.get(item.id);
+            if (cachedBmp != null) {
+                thumb.setImageBitmap(cachedBmp);
+            } else {
+                thumb.setImageBitmap(null);
+                thumbPool.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        final Bitmap bmp = extractThumb(item.id);
+                        thumb.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (bmp != null && Long.valueOf(item.id).equals(thumb.getTag())) {
+                                    thumb.setImageBitmap(bmp);
+                                }
                             }
-                        }
-                    });
-                }
-            }).start();
+                        });
+                    }
+                });
+            }
 
             return convertView;
         }
