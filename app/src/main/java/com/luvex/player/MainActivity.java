@@ -659,7 +659,7 @@ public class MainActivity extends Activity {
 
     /** LIFO-очередь: сначала грузятся самые свежие запросы, т.е. строки, видимые на экране сейчас. */
     private final ExecutorService thumbPool = new java.util.concurrent.ThreadPoolExecutor(
-            3, 3, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
+            4, 4, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
             new java.util.concurrent.LinkedBlockingDeque<Runnable>() {
                 @Override
                 public boolean offer(Runnable r) {
@@ -669,7 +669,7 @@ public class MainActivity extends Activity {
     private final java.util.Set<Long> thumbInFlight = java.util.Collections.newSetFromMap(
             new java.util.concurrent.ConcurrentHashMap<Long, Boolean>());
     private final LruCache<Long, Bitmap> thumbCache = new LruCache<Long, Bitmap>(
-            (int) (Runtime.getRuntime().maxMemory() / 1024 / 16)) {
+            (int) (Runtime.getRuntime().maxMemory() / 1024 / 6)) {
         @Override
         protected int sizeOf(Long key, Bitmap value) {
             return value.getByteCount() / 1024;
@@ -767,7 +767,27 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) {
             }
             long targetUs = pickFrameMs(durMs) * 1000L;
-            Bitmap frame = mmr.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            Bitmap frame = null;
+            if (Build.VERSION.SDK_INT >= 27) {
+                try {
+                    int vw = Integer.parseInt(mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
+                    int vh = Integer.parseInt(mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
+                    String rot = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
+                    if ("90".equals(rot) || "270".equals(rot)) {
+                        int t = vw;
+                        vw = vh;
+                        vh = t;
+                    }
+                    if (vw > 0 && vh > 0) {
+                        int dw = Math.min(320, vw);
+                        int dh = Math.max(1, (int) ((long) vh * dw / vw));
+                        // декодируем сразу в маленький размер - заметно быстрее
+                        frame = mmr.getScaledFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, dw, dh);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            if (frame == null) frame = mmr.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
             if (frame == null) frame = mmr.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST);
             if (frame == null) frame = mmr.getFrameAtTime();
             result = scaleDown(frame);
@@ -1467,6 +1487,14 @@ public class MainActivity extends Activity {
             thumb.setBackgroundResource(R.drawable.thumb_placeholder);
             thumb.setTag(Long.valueOf(item.id));
             Bitmap cachedBmp = thumbCache.get(item.id);
+            if (cachedBmp == null && item.thumbPath != null) {
+                // маленький WEBP с диска декодируется за миллисекунды - без мигания плейсхолдера
+                try {
+                    cachedBmp = android.graphics.BitmapFactory.decodeFile(item.thumbPath);
+                    if (cachedBmp != null) thumbCache.put(item.id, cachedBmp);
+                } catch (Throwable ignored) {
+                }
+            }
             if (cachedBmp != null) {
                 thumb.setImageBitmap(cachedBmp);
             } else {
