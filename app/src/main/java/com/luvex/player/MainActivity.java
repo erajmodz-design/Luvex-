@@ -657,7 +657,17 @@ public class MainActivity extends Activity {
         if (adapter != null) adapter.notifyDataSetChanged();
     }
 
-    private final ExecutorService thumbPool = Executors.newFixedThreadPool(3);
+    /** LIFO-очередь: сначала грузятся самые свежие запросы, т.е. строки, видимые на экране сейчас. */
+    private final ExecutorService thumbPool = new java.util.concurrent.ThreadPoolExecutor(
+            3, 3, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
+            new java.util.concurrent.LinkedBlockingDeque<Runnable>() {
+                @Override
+                public boolean offer(Runnable r) {
+                    return offerFirst(r);
+                }
+            });
+    private final java.util.Set<Long> thumbInFlight = java.util.Collections.newSetFromMap(
+            new java.util.concurrent.ConcurrentHashMap<Long, Boolean>());
     private final LruCache<Long, Bitmap> thumbCache = new LruCache<Long, Bitmap>(
             (int) (Runtime.getRuntime().maxMemory() / 1024 / 16)) {
         @Override
@@ -677,8 +687,8 @@ public class MainActivity extends Activity {
     private Bitmap scaleDown(Bitmap frame) {
         if (frame == null) return null;
         int w = frame.getWidth(), h = frame.getHeight();
-        if (w > 480) {
-            return Bitmap.createScaledBitmap(frame, 480, Math.max(1, h * 480 / w), true);
+        if (w > 320) {
+            return Bitmap.createScaledBitmap(frame, 320, Math.max(1, h * 320 / w), true);
         }
         return frame;
     }
@@ -1018,6 +1028,22 @@ public class MainActivity extends Activity {
                         applyLoaded(fresh);
                     }
                 });
+
+                // Фоновая подготовка обложек только для новых/изменённых файлов (по одной, без спешки)
+                try {
+                    Thread.currentThread().setPriority(Thread.MIN_PRIORITY);
+                } catch (Exception ignored) {
+                }
+                for (int i = 0; i < fresh.size() && gen == loadGen; i++) {
+                    VideoItem it = fresh.get(i);
+                    if (it.thumbPath != null || thumbCache.get(it.id) != null) continue;
+                    if (!thumbInFlight.add(it.id)) continue;
+                    try {
+                        extractThumb(it, it.id);
+                    } finally {
+                        thumbInFlight.remove(it.id);
+                    }
+                }
             }
         }).start();
     }
