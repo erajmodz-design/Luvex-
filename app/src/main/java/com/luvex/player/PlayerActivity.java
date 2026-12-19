@@ -435,46 +435,27 @@ public class PlayerActivity extends Activity {
                 }
                 return true;
             }
-
-            @Override
-            public boolean onScroll(MotionEvent e1, MotionEvent e2, float distanceX, float distanceY) {
-                if (isLocked || !gesturesEnabled || e1 == null || e2 == null) return false;
-                if (Math.abs(distanceY) > Math.abs(distanceX) * 1.5f) {
-                    int w = findViewById(R.id.playerRoot).getWidth();
-                    int h = findViewById(R.id.playerRoot).getHeight();
-                    if (h <= 0) return false;
-                    float delta = distanceY / h;
-                    if (e1.getX() > w / 2.0f) {
-                        int cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
-                        int next = cur + (delta > 0 ? 1 : -1);
-                        if (Math.abs(distanceY) > 12) {
-                            if (next < 0) next = 0;
-                            if (next > maxVolume) next = maxVolume;
-                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0);
-                            showGestureText("Громкость: " + (next * 100 / Math.max(1, maxVolume)) + "%");
-                        }
-                    } else {
-                        WindowManager.LayoutParams lp = getWindow().getAttributes();
-                        float br = lp.screenBrightness < 0 ? 0.5f : lp.screenBrightness;
-                        br += delta;
-                        if (br < 0.05f) br = 0.05f;
-                        if (br > 1.0f) br = 1.0f;
-                        lp.screenBrightness = br;
-                        getWindow().setAttributes(lp);
-                        showGestureText("Яркость: " + Math.round(br * 100) + "%");
-                    }
-                    return true;
-                }
-                return false;
-            }
         });
+        gestureDetector.setIsLongpressEnabled(false);
+
+        txtSeekCapsule = (TextView) findViewById(R.id.txtSeekCapsule);
 
         findViewById(R.id.playerRoot).setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View v, MotionEvent event) {
                 scaleDetector.onTouchEvent(event);
+                boolean consumed = handleGestureTouch(v, event, scaleDetector.isInProgress());
                 if (!scaleDetector.isInProgress()) {
-                    gestureDetector.onTouchEvent(event);
+                    int act = event.getActionMasked();
+                    if (consumed && act == MotionEvent.ACTION_UP) {
+                        // жест (перемотка / яркость / громкость / 2x) не должен считаться тапом
+                        MotionEvent c = MotionEvent.obtain(event);
+                        c.setAction(MotionEvent.ACTION_CANCEL);
+                        gestureDetector.onTouchEvent(c);
+                        c.recycle();
+                    } else {
+                        gestureDetector.onTouchEvent(event);
+                    }
                 }
                 return true;
             }
@@ -1347,6 +1328,157 @@ public class PlayerActivity extends Activity {
         savePosition();
         super.onBackPressed();
         overridePendingTransition(R.anim.frost_pop_enter, R.anim.frost_exit);
+    }
+
+    // ---------- Жесты: перемотка, яркость/громкость, удержание 2.0x ----------
+    private static final int G_NONE = 0, G_SEEK = 1, G_VOL = 2, G_BRIGHT = 3, G_LONG = 4, G_IGNORE = 5;
+    private static final float G_DECIDE_PX = 25f;
+    private static final float G_LONG_SLOP_PX = 20f;
+    private static final long G_LONG_MS = 350L;
+    private int gMode = G_NONE;
+    private boolean gUsed = false;
+    private float gDownX, gDownY;
+    private long gStartTime, gSeekTarget;
+    private int gStartVol;
+    private float gStartBr, gPrevRate = 1.0f;
+    private TextView txtSeekCapsule;
+
+    private final Runnable longPressRun = new Runnable() {
+        @Override
+        public void run() {
+            if (gMode != G_NONE || isLocked || !gesturesEnabled || mediaPlayer == null || !isPrepared) return;
+            gMode = G_LONG;
+            gUsed = true;
+            gPrevRate = speeds[speedIndex];
+            try {
+                mediaPlayer.setRate(2.0f);
+            } catch (Throwable ignored) {
+            }
+            View root = findViewById(R.id.playerRoot);
+            root.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+            handler.removeCallbacks(hideGestureInfo);
+            txtGestureInfo.setText("2.0x >>");
+            txtGestureInfo.setVisibility(View.VISIBLE);
+        }
+    };
+
+    private void endLongSpeed() {
+        if (gMode != G_LONG) return;
+        try {
+            if (mediaPlayer != null) mediaPlayer.setRate(gPrevRate);
+        } catch (Throwable ignored) {
+        }
+        txtGestureInfo.setVisibility(View.GONE);
+    }
+
+    private void abortGesture() {
+        handler.removeCallbacks(longPressRun);
+        endLongSpeed();
+        if (txtSeekCapsule != null) txtSeekCapsule.setVisibility(View.GONE);
+        gMode = G_IGNORE;
+    }
+
+    private String formatDelta(long ms) {
+        long sec = Math.abs(ms) / 1000;
+        String sign = ms < 0 ? "-" : "+";
+        long h = sec / 3600, m = (sec % 3600) / 60, ss = sec % 60;
+        if (h > 0) return String.format(Locale.US, "%s%d:%02d:%02d", sign, h, m, ss);
+        return String.format(Locale.US, "%s%02d:%02d", sign, m, ss);
+    }
+
+    /** Возвращает true, если касание превратилось в жест (тогда это не тап). */
+    private boolean handleGestureTouch(View root, MotionEvent e, boolean scaling) {
+        int act = e.getActionMasked();
+        int w = root.getWidth(), h = root.getHeight();
+
+        if (act == MotionEvent.ACTION_DOWN) {
+            handler.removeCallbacks(longPressRun);
+            gUsed = false;
+            gDownX = e.getX();
+            gDownY = e.getY();
+            if (isLocked || !gesturesEnabled || mediaPlayer == null || !isPrepared) {
+                gMode = G_IGNORE;
+            } else {
+                gMode = G_NONE;
+                handler.postDelayed(longPressRun, G_LONG_MS);
+            }
+            return false;
+        }
+
+        if (act == MotionEvent.ACTION_POINTER_DOWN || scaling) {
+            if (gMode != G_IGNORE) abortGesture();
+            return gUsed;
+        }
+
+        if (gMode == G_IGNORE) return false;
+
+        if (act == MotionEvent.ACTION_MOVE) {
+            float dx = e.getX() - gDownX, dy = e.getY() - gDownY;
+            float dist = (float) Math.sqrt(dx * dx + dy * dy);
+            if (gMode == G_NONE) {
+                if (dist > G_LONG_SLOP_PX) handler.removeCallbacks(longPressRun);
+                if (dist > G_DECIDE_PX && w > 0 && h > 0) {
+                    handler.removeCallbacks(longPressRun);
+                    if (Math.abs(dx) > Math.abs(dy)) {
+                        gMode = G_SEEK;
+                        gStartTime = mediaPlayer.getTime();
+                    } else if (gDownX > w / 2.0f) {
+                        gMode = G_VOL;
+                        gStartVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                    } else {
+                        gMode = G_BRIGHT;
+                        float cur = getWindow().getAttributes().screenBrightness;
+                        gStartBr = cur < 0 ? 0.5f : cur;
+                    }
+                    gUsed = true;
+                }
+            }
+            if (gMode == G_SEEK) {
+                long dur = mediaPlayer.getLength();
+                float span = dur > 0 ? Math.min(180000f, Math.max(30000f, dur / 4f)) : 120000f;
+                float effDx = dx - Math.signum(dx) * G_DECIDE_PX;
+                long target = gStartTime + (long) (effDx / Math.max(1, w) * span);
+                if (target < 0) target = 0;
+                if (dur > 0 && target > dur) target = dur;
+                gSeekTarget = target;
+                txtSeekCapsule.setText(formatTime((int) target) + "  (" + formatDelta(target - gStartTime) + ")");
+                txtSeekCapsule.setVisibility(View.VISIBLE);
+                // реальный seek - только при отпускании пальца
+            } else if (gMode == G_VOL) {
+                int next = Math.round(gStartVol - (dy - Math.signum(dy) * G_DECIDE_PX) / h * maxVolume * 1.3f);
+                if (next < 0) next = 0;
+                if (next > maxVolume) next = maxVolume;
+                if (next != audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)) {
+                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0);
+                }
+                showGestureText("Громкость: " + (next * 100 / Math.max(1, maxVolume)) + "%");
+            } else if (gMode == G_BRIGHT) {
+                float br = gStartBr - (dy - Math.signum(dy) * G_DECIDE_PX) / h * 1.2f;
+                if (br < 0.05f) br = 0.05f;
+                if (br > 1.0f) br = 1.0f;
+                WindowManager.LayoutParams lp = getWindow().getAttributes();
+                lp.screenBrightness = br;
+                getWindow().setAttributes(lp);
+                showGestureText("Яркость: " + Math.round(br * 100) + "%");
+            }
+            return gUsed;
+        }
+
+        if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+            handler.removeCallbacks(longPressRun);
+            boolean used = gUsed;
+            if (gMode == G_SEEK && act == MotionEvent.ACTION_UP) {
+                mediaPlayer.setTime(gSeekTarget);
+                seekBar.setProgress((int) gSeekTarget);
+                txtCurrentTime.setText(formatTime((int) gSeekTarget));
+            }
+            if (gMode == G_LONG) endLongSpeed();
+            if (txtSeekCapsule != null) txtSeekCapsule.setVisibility(View.GONE);
+            gMode = G_NONE;
+            gUsed = false;
+            return used;
+        }
+        return gUsed;
     }
 
     private void skipBy(int deltaMs) {

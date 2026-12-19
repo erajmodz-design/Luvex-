@@ -35,6 +35,23 @@
         android:textStyle="bold"
         android:visibility="gone" />
 
+    <!-- Seek capsule (centre) -->
+    <TextView
+        android:id="@+id/txtSeekCapsule"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:background="@drawable/bg_ios_pill"
+        android:paddingLeft="22dp"
+        android:paddingTop="12dp"
+        android:paddingRight="22dp"
+        android:paddingBottom="12dp"
+        android:text="00:00"
+        android:textColor="#FFFFFF"
+        android:textSize="22sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
     <!-- Unlock button -->
     <ImageButton
         android:id="@+id/btnUnlock"
