@@ -1,7 +1,6 @@
 package com.luvex.player;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -193,7 +192,7 @@ public class SupportActivity extends Activity {
                 + "Приложение предоставляется «как есть». Поддержка конкретных видео- и аудиокодеков зависит от аппаратных и системных декодеров вашего устройства.\n\n"
                 + "4. Обновления\n"
                 + "Функциональность и интерфейс могут обновляться в следующих версиях приложения.";
-        new AlertDialog.Builder(ctx)
+        new UiDialog.Builder(ctx)
                 .setTitle("Условия использования")
                 .setMessage(terms)
                 .setPositiveButton("Понятно", null)
@@ -207,7 +206,7 @@ public class SupportActivity extends Activity {
                 + "Разрешение на чтение видео используется исключительно для отображения списка ваших видеофайлов и их воспроизведения. Переименование и удаление выполняются только по вашему прямому действию.\n\n"
                 + "3. Локальное хранение\n"
                 + "Настройки плеера, список избранного и сохранённые позиции просмотра хранятся только в памяти приложения на вашем телефоне и удаляются при очистке данных или удалении Luvex.";
-        new AlertDialog.Builder(ctx)
+        new UiDialog.Builder(ctx)
                 .setTitle("Политика конфиденциальности")
                 .setMessage(privacy)
                 .setPositiveButton("Понятно", null)
@@ -217,7 +216,7 @@ public class SupportActivity extends Activity {
         final String deviceInfo = "Luvex v1.0\nAndroid " + Build.VERSION.RELEASE
                 + " (API " + Build.VERSION.SDK_INT + ")\nУстройство: "
                 + Build.MANUFACTURER + " " + Build.MODEL;
-        new AlertDialog.Builder(ctx)
+        new UiDialog.Builder(ctx)
                 .setTitle("Сообщить об ошибке")
                 .setMessage("Скопируйте данные устройства и опишите проблему на странице GitHub Issues:\n\n" + deviceInfo)
                 .setPositiveButton("Открыть GitHub", new DialogInterface.OnClickListener() {
@@ -246,7 +245,7 @@ public class SupportActivity extends Activity {
 
     public static void showDonateDialog(final Context ctx) {
         final String walletUsdtTon = "UQAXIoaRlQdfRzkrLuNG5FwWBZI4TRcvs5JHsdnifjNucs5R";
-        new AlertDialog.Builder(ctx)
+        new UiDialog.Builder(ctx)
                 .setTitle("Поддержать автора")
                 .setMessage("Luvex создаётся без рекламы и подписок.\n\nUSDT (только сеть TON, Memo не требуется):\n"
                         + walletUsdtTon

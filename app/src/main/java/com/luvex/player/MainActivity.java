@@ -1,7 +1,6 @@
 package com.luvex.player;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.PendingIntent;
 import android.app.RecoverableSecurityException;
 import android.content.ContentUris;
@@ -297,25 +296,25 @@ public class MainActivity extends Activity {
         chipQuality.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                PopupMenu menu = new PopupMenu(MainActivity.this, v);
-                menu.getMenu().add(0, 0, 0, "Все разрешения");
-                menu.getMenu().add(0, 2160, 1, "4K (2160p)");
-                menu.getMenu().add(0, 1080, 2, "Full HD (1080p)");
-                menu.getMenu().add(0, 720, 3, "HD (720p)");
-                menu.getMenu().add(0, 480, 4, "SD (480p)");
-                menu.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() {
-                    @Override
-                    public boolean onMenuItemClick(MenuItem item) {
-                        qualityFilter = item.getItemId();
-                        if (qualityFilter == 0) chipQuality.setText("Все ▾");
-                        else if (qualityFilter == 2160) chipQuality.setText("4K ▾");
-                        else if (qualityFilter == 720) chipQuality.setText("HD ▾");
-                        else chipQuality.setText(qualityFilter + "p ▾");
-                        applyFilter();
-                        return true;
-                    }
-                });
-                menu.show();
+                final int[] vals = {0, 2160, 1080, 720, 480};
+                final String[] labels = {"Все разрешения", "4K (2160p)", "Full HD (1080p)", "HD (720p)", "SD (480p)"};
+                int cur = 0;
+                for (int i = 0; i < vals.length; i++) if (vals[i] == qualityFilter) cur = i;
+                new UiDialog.Builder(MainActivity.this)
+                        .setTitle("Разрешение")
+                        .setSingleChoiceItems(labels, cur, new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface d, int which) {
+                                qualityFilter = vals[which];
+                                if (qualityFilter == 0) chipQuality.setText("Все ▾");
+                                else if (qualityFilter == 2160) chipQuality.setText("4K ▾");
+                                else if (qualityFilter == 720) chipQuality.setText("HD ▾");
+                                else chipQuality.setText(qualityFilter + "p ▾");
+                                applyFilter();
+                                d.dismiss();
+                            }
+                        })
+                        .show();
             }
         });
 
@@ -405,7 +404,7 @@ public class MainActivity extends Activity {
                 + "\nПапок: " + folderItems.size()
                 + "\nОбщий размер: " + formatSize(totalBytes)
                 + "\n\nLuvex v1.0";
-        new AlertDialog.Builder(MainActivity.this)
+        new UiDialog.Builder(MainActivity.this)
                 .setTitle("О приложении Luvex")
                 .setMessage(msg)
                 .setPositiveButton("Ок", null)
@@ -1187,7 +1186,7 @@ public class MainActivity extends Activity {
         labels.add("✕ Удалить видео");
         actions.add(6);
 
-        new AlertDialog.Builder(MainActivity.this)
+        new UiDialog.Builder(MainActivity.this)
                 .setTitle(item.title)
                 .setItems(labels.toArray(new String[0]), new DialogInterface.OnClickListener() {
                     @Override
@@ -1207,7 +1206,7 @@ public class MainActivity extends Activity {
                             adapter.notifyDataSetChanged();
                             Toast.makeText(MainActivity.this, "Позиция сброшена", Toast.LENGTH_SHORT).show();
                         } else if (act == 5) {
-                            new AlertDialog.Builder(MainActivity.this)
+                            new UiDialog.Builder(MainActivity.this)
                                     .setTitle("Свойства файла")
                                     .setMessage("Имя: " + item.title
                                             + "\nКачество и размер: " + item.info
@@ -1248,10 +1247,17 @@ public class MainActivity extends Activity {
         input.setSelection(base.length());
         int pad = Math.round(18 * getResources().getDisplayMetrics().density);
         FrameLayout wrap = new FrameLayout(this);
-        wrap.setPadding(pad, pad / 2, pad, 0);
+        input.setTextColor(0xFFFFFFFF);
+        input.setHintTextColor(0xFF8E8E93);
+        input.setBackground(new android.graphics.drawable.GradientDrawable() {{
+            setColor(0xFF1E1E22);
+            setCornerRadius(pad * 0.8f);
+            setStroke(1, 0xFF34343C);
+        }});
+        input.setPadding(pad, pad * 3 / 4, pad, pad * 3 / 4);
         wrap.addView(input);
 
-        new AlertDialog.Builder(this)
+        new UiDialog.Builder(this)
                 .setTitle("Переименовать видео")
                 .setView(wrap)
                 .setPositiveButton("Сохранить", new DialogInterface.OnClickListener() {
@@ -1315,7 +1321,7 @@ public class MainActivity extends Activity {
                 return;
             }
         }
-        new AlertDialog.Builder(this)
+        new UiDialog.Builder(this)
                 .setTitle("Удалить видео?")
                 .setMessage(item.title)
                 .setPositiveButton("Удалить", new DialogInterface.OnClickListener() {

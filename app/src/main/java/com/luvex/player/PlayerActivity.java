@@ -1,7 +1,6 @@
 package com.luvex.player;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.PictureInPictureParams;
 import android.content.Context;
 import android.content.DialogInterface;
@@ -184,7 +183,7 @@ public class PlayerActivity extends Activity {
     private final Runnable hideGestureInfo = new Runnable() {
         @Override
         public void run() {
-            txtGestureInfo.setVisibility(View.GONE);
+            animOut(txtGestureInfo);
         }
     };
 
@@ -433,17 +432,32 @@ public class PlayerActivity extends Activity {
                 int w = findViewById(R.id.playerRoot).getWidth();
                 if (e.getX() < w / 2.0f) {
                     skipBy(-seekStepSec * 1000);
-                    showGestureText("-" + seekStepSec + " сек");
+                    showTapFeedback(true);
                 } else {
                     skipBy(seekStepSec * 1000);
-                    showGestureText("+" + seekStepSec + " сек");
+                    showTapFeedback(false);
                 }
                 return true;
             }
         });
         gestureDetector.setIsLongpressEnabled(false);
 
-        txtSeekCapsule = (TextView) findViewById(R.id.txtSeekCapsule);
+        seekCapsule = findViewById(R.id.seekCapsule);
+        txtSeekTime = (TextView) findViewById(R.id.txtSeekTime);
+        txtSeekDelta = (TextView) findViewById(R.id.txtSeekDelta);
+        progSeek = (android.widget.ProgressBar) findViewById(R.id.progSeek);
+        speedBadge = findViewById(R.id.speedBadge);
+        speedChevs = new View[]{findViewById(R.id.sp1), findViewById(R.id.sp2), findViewById(R.id.sp3)};
+        levelPill = findViewById(R.id.levelPill);
+        levelIcon = (ImageView) findViewById(R.id.levelIcon);
+        levelBar = (android.widget.ProgressBar) findViewById(R.id.levelBar);
+        levelText = (TextView) findViewById(R.id.levelText);
+        tapLeft = findViewById(R.id.tapLeft);
+        tapRight = findViewById(R.id.tapRight);
+        txtTapLeft = (TextView) findViewById(R.id.txtTapLeft);
+        txtTapRight = (TextView) findViewById(R.id.txtTapRight);
+        tapLeftChevs = new View[]{findViewById(R.id.tl1), findViewById(R.id.tl2), findViewById(R.id.tl3)};
+        tapRightChevs = new View[]{findViewById(R.id.tr1), findViewById(R.id.tr2), findViewById(R.id.tr3)};
         btnNextEpisode = (TextView) findViewById(R.id.btnNextEpisode);
         btnNextEpisode.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -1242,7 +1256,7 @@ public class PlayerActivity extends Activity {
                 "🔉 Усиление звука: " + boostPct + "%",
                 "😴 Таймер сна: " + sleepState
         };
-        new AlertDialog.Builder(this)
+        new UiDialog.Builder(this)
                 .setTitle("Меню плеера")
                 .setItems(items, new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int which) {
@@ -1263,7 +1277,7 @@ public class PlayerActivity extends Activity {
             labels[i] = vals[i] + "%" + (vals[i] > 100 ? "  (может искажать звук)" : "");
             if (vals[i] == boostPct) checked = i;
         }
-        new AlertDialog.Builder(this)
+        new UiDialog.Builder(this)
                 .setTitle("Усиление звука")
                 .setSingleChoiceItems(labels, checked, new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int which) {
@@ -1285,7 +1299,7 @@ public class PlayerActivity extends Activity {
     private void showSleepDialog() {
         final String[] labels = {"Выкл", "15 минут", "30 минут", "45 минут", "60 минут", "До конца видео"};
         final int[] mins = {0, 15, 30, 45, 60, -1};
-        new AlertDialog.Builder(this)
+        new UiDialog.Builder(this)
                 .setTitle("Таймер сна")
                 .setItems(labels, new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int which) {
@@ -1351,7 +1365,7 @@ public class PlayerActivity extends Activity {
                 Toast.makeText(this, "Дорожки не найдены", Toast.LENGTH_SHORT).show();
                 return;
             }
-            new AlertDialog.Builder(this)
+            new UiDialog.Builder(this)
                     .setTitle("Аудио и субтитры")
                     .setItems(labels.toArray(new String[0]), new DialogInterface.OnClickListener() {
                         @Override
@@ -1400,7 +1414,8 @@ public class PlayerActivity extends Activity {
 
     private void showGestureText(String text) {
         txtGestureInfo.setText(text);
-        txtGestureInfo.setVisibility(View.VISIBLE);
+        animOut(levelPill);
+        animIn(txtGestureInfo, -dpPx(10));
         handler.removeCallbacks(hideGestureInfo);
         handler.postDelayed(hideGestureInfo, 1000);
     }
@@ -1467,6 +1482,145 @@ public class PlayerActivity extends Activity {
         overridePendingTransition(R.anim.frost_pop_enter, R.anim.frost_exit);
     }
 
+    // ---------- Анимации жестов ----------
+    private int dpPx(float v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private void animIn(View v, float fromY) {
+        if (v == null) return;
+        v.animate().cancel();
+        if (v.getVisibility() != View.VISIBLE) {
+            v.setAlpha(0f);
+            v.setTranslationY(fromY);
+            v.setScaleX(0.88f);
+            v.setScaleY(0.88f);
+            v.setVisibility(View.VISIBLE);
+        }
+        v.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setDuration(260)
+                .setInterpolator(new OvershootInterpolator(1.3f)).start();
+    }
+
+    private void animOut(final View v) {
+        if (v == null || v.getVisibility() != View.VISIBLE) return;
+        v.animate().cancel();
+        v.animate().alpha(0f).scaleX(0.92f).scaleY(0.92f).setDuration(180)
+                .setInterpolator(new DecelerateInterpolator())
+                .withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        v.setVisibility(View.GONE);
+                    }
+                }).start();
+    }
+
+    private void showSpeedBadge() {
+        animIn(speedBadge, -dpPx(16));
+        for (int i = 0; i < chevLoops.size(); i++) chevLoops.get(i).cancel();
+        chevLoops.clear();
+        for (int i = 0; i < speedChevs.length; i++) {
+            speedChevs[i].setAlpha(0.25f);
+            android.animation.ObjectAnimator a = android.animation.ObjectAnimator.ofFloat(speedChevs[i], "alpha", 0.25f, 1f);
+            a.setDuration(420);
+            a.setStartDelay(i * 140L);
+            a.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+            a.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+            a.start();
+            chevLoops.add(a);
+        }
+    }
+
+    private void hideSpeedBadge() {
+        for (int i = 0; i < chevLoops.size(); i++) chevLoops.get(i).cancel();
+        chevLoops.clear();
+        animOut(speedBadge);
+    }
+
+    private void hideSeekCapsule() {
+        animOut(seekCapsule);
+    }
+
+    private final Runnable hideLevelRun = new Runnable() {
+        @Override
+        public void run() {
+            animOut(levelPill);
+        }
+    };
+
+    private void showLevel(int iconRes, int pct) {
+        if (pct < 0) pct = 0;
+        if (pct > 100) pct = 100;
+        levelIcon.setImageResource(iconRes);
+        levelBar.setProgress(pct);
+        levelText.setText(pct + "%");
+        animOut(txtGestureInfo);
+        animIn(levelPill, -dpPx(12));
+        handler.removeCallbacks(hideLevelRun);
+        handler.postDelayed(hideLevelRun, 900);
+    }
+
+    private final Runnable hideTapRun = new Runnable() {
+        @Override
+        public void run() {
+            animOut(tapLeft);
+            animOut(tapRight);
+            tapAccumSec = 0;
+        }
+    };
+
+    /** Всплеск у края экрана при двойном тапе: волна, бегущие стрелки и накопленные секунды. */
+    private void showTapFeedback(boolean left) {
+        View v = left ? tapLeft : tapRight;
+        View other = left ? tapRight : tapLeft;
+        TextView label = left ? txtTapLeft : txtTapRight;
+        View[] chevs = left ? tapLeftChevs : tapRightChevs;
+
+        if (other.getVisibility() == View.VISIBLE) {
+            other.animate().cancel();
+            other.setVisibility(View.GONE);
+            tapAccumSec = 0;
+        }
+        if (v.getVisibility() == View.VISIBLE && tapAccumLeft == left) tapAccumSec += seekStepSec;
+        else tapAccumSec = seekStepSec;
+        tapAccumLeft = left;
+
+        int rootW = findViewById(R.id.playerRoot).getWidth();
+        ViewGroup.LayoutParams lp = v.getLayoutParams();
+        lp.width = Math.max(dpPx(140), (int) (rootW * 0.42f));
+        v.setLayoutParams(lp);
+        v.setPivotX(left ? 0f : lp.width);
+        v.setPivotY(findViewById(R.id.playerRoot).getHeight() / 2f);
+
+        label.setText(tapAccumSec + " сек");
+
+        v.animate().cancel();
+        if (v.getVisibility() != View.VISIBLE) {
+            v.setAlpha(0f);
+            v.setScaleX(0.85f);
+            v.setScaleY(0.85f);
+            v.setVisibility(View.VISIBLE);
+        }
+        v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220)
+                .setInterpolator(new OvershootInterpolator(1.1f)).start();
+
+        for (int i = 0; i < chevs.length; i++) {
+            final View c = chevs[i];
+            int order = left ? (chevs.length - 1 - i) : i;
+            c.animate().cancel();
+            c.setAlpha(0.2f);
+            c.animate().alpha(1f).setStartDelay(order * 90L).setDuration(140)
+                    .withEndAction(new Runnable() {
+                        @Override
+                        public void run() {
+                            c.animate().alpha(0.4f).setStartDelay(0).setDuration(260).start();
+                        }
+                    }).start();
+        }
+
+        handler.removeCallbacks(hideTapRun);
+        handler.postDelayed(hideTapRun, 700);
+    }
+
     // ---------- Жесты: перемотка, яркость/громкость, удержание 2.0x ----------
     private static final int G_NONE = 0, G_SEEK = 1, G_VOL = 2, G_BRIGHT = 3, G_LONG = 4, G_IGNORE = 5;
     private static final float G_DECIDE_PX = 25f;
@@ -1478,7 +1632,14 @@ public class PlayerActivity extends Activity {
     private long gStartTime, gSeekTarget;
     private int gStartVol;
     private float gStartBr, gPrevRate = 1.0f;
-    private TextView txtSeekCapsule;
+    private View seekCapsule, speedBadge, levelPill, tapLeft, tapRight;
+    private TextView txtSeekTime, txtSeekDelta, levelText, txtTapLeft, txtTapRight;
+    private android.widget.ProgressBar progSeek, levelBar;
+    private ImageView levelIcon;
+    private View[] speedChevs, tapLeftChevs, tapRightChevs;
+    private final List<android.animation.ObjectAnimator> chevLoops = new ArrayList<android.animation.ObjectAnimator>();
+    private int tapAccumSec = 0;
+    private boolean tapAccumLeft = false;
 
     private final Runnable longPressRun = new Runnable() {
         @Override
@@ -1494,8 +1655,8 @@ public class PlayerActivity extends Activity {
             View root = findViewById(R.id.playerRoot);
             root.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
             handler.removeCallbacks(hideGestureInfo);
-            txtGestureInfo.setText("2.0x >>");
-            txtGestureInfo.setVisibility(View.VISIBLE);
+            animOut(txtGestureInfo);
+            showSpeedBadge();
         }
     };
 
@@ -1505,13 +1666,13 @@ public class PlayerActivity extends Activity {
             if (mediaPlayer != null) mediaPlayer.setRate(gPrevRate);
         } catch (Throwable ignored) {
         }
-        txtGestureInfo.setVisibility(View.GONE);
+        hideSpeedBadge();
     }
 
     private void abortGesture() {
         handler.removeCallbacks(longPressRun);
         endLongSpeed();
-        if (txtSeekCapsule != null) txtSeekCapsule.setVisibility(View.GONE);
+        hideSeekCapsule();
         gMode = G_IGNORE;
     }
 
@@ -1578,8 +1739,13 @@ public class PlayerActivity extends Activity {
                 if (target < 0) target = 0;
                 if (dur > 0 && target > dur) target = dur;
                 gSeekTarget = target;
-                txtSeekCapsule.setText(formatTime((int) target) + "  (" + formatDelta(target - gStartTime) + ")");
-                txtSeekCapsule.setVisibility(View.VISIBLE);
+                txtSeekTime.setText(formatTime((int) target));
+                long dlt = target - gStartTime;
+                txtSeekDelta.setText((dlt < 0 ? "‹‹  " : "››  ") + formatDelta(dlt));
+                progSeek.setProgress(dur > 0 ? (int) (target * 1000L / dur) : 0);
+                animOut(txtGestureInfo);
+                animOut(levelPill);
+                animIn(seekCapsule, 0);
                 // реальный seek - только при отпускании пальца
             } else if (gMode == G_VOL) {
                 int next = Math.round(gStartVol - (dy - Math.signum(dy) * G_DECIDE_PX) / h * maxVolume * 1.3f);
@@ -1588,7 +1754,7 @@ public class PlayerActivity extends Activity {
                 if (next != audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)) {
                     audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0);
                 }
-                showGestureText("Громкость: " + (next * 100 / Math.max(1, maxVolume)) + "%");
+                showLevel(R.drawable.ic_audio, next * 100 / Math.max(1, maxVolume));
             } else if (gMode == G_BRIGHT) {
                 float br = gStartBr - (dy - Math.signum(dy) * G_DECIDE_PX) / h * 1.2f;
                 if (br < 0.05f) br = 0.05f;
@@ -1596,7 +1762,7 @@ public class PlayerActivity extends Activity {
                 WindowManager.LayoutParams lp = getWindow().getAttributes();
                 lp.screenBrightness = br;
                 getWindow().setAttributes(lp);
-                showGestureText("Яркость: " + Math.round(br * 100) + "%");
+                showLevel(R.drawable.ic_adj_bright, Math.round(br * 100));
             }
             return gUsed;
         }
@@ -1610,7 +1776,7 @@ public class PlayerActivity extends Activity {
                 txtCurrentTime.setText(formatTime((int) gSeekTarget));
             }
             if (gMode == G_LONG) endLongSpeed();
-            if (txtSeekCapsule != null) txtSeekCapsule.setVisibility(View.GONE);
+            hideSeekCapsule();
             gMode = G_NONE;
             gUsed = false;
             return used;
