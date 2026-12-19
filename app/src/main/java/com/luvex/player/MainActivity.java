@@ -658,8 +658,8 @@ public class MainActivity extends Activity {
     }
 
     /** LIFO-очередь: сначала грузятся самые свежие запросы, т.е. строки, видимые на экране сейчас. */
-    private final ExecutorService thumbPool = new java.util.concurrent.ThreadPoolExecutor(
-            4, 4, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
+    private final java.util.concurrent.ThreadPoolExecutor thumbPool = new java.util.concurrent.ThreadPoolExecutor(
+            3, 3, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
             new java.util.concurrent.LinkedBlockingDeque<Runnable>() {
                 @Override
                 public boolean offer(Runnable r) {
@@ -1058,6 +1058,19 @@ public class MainActivity extends Activity {
                     VideoItem it = fresh.get(i);
                     if (it.thumbPath != null || thumbCache.get(it.id) != null) continue;
                     if (!thumbInFlight.add(it.id)) continue;
+                    // ждём, пока пул занят видимыми строками - не отбираем у них декодеры
+                    try {
+                        while (gen == loadGen && (thumbPool.getActiveCount() > 0 || !thumbPool.getQueue().isEmpty())) {
+                            Thread.sleep(150);
+                        }
+                    } catch (InterruptedException ie) {
+                        thumbInFlight.remove(it.id);
+                        return;
+                    }
+                    if (gen != loadGen) {
+                        thumbInFlight.remove(it.id);
+                        return;
+                    }
                     try {
                         extractThumb(it, it.id);
                     } finally {
