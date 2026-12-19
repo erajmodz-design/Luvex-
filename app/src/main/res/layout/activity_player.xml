@@ -52,6 +52,25 @@
         android:textStyle="bold"
         android:visibility="gone" />
 
+    <!-- Next video button (last 15 s) -->
+    <TextView
+        android:id="@+id/btnNextEpisode"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end"
+        android:layout_marginRight="20dp"
+        android:layout_marginBottom="120dp"
+        android:background="@drawable/bg_ios_pill"
+        android:paddingLeft="18dp"
+        android:paddingTop="10dp"
+        android:paddingRight="18dp"
+        android:paddingBottom="10dp"
+        android:text="Следующее видео  ›"
+        android:textColor="#FFFFFF"
+        android:textSize="14sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
     <!-- Unlock button -->
     <ImageButton
         android:id="@+id/btnUnlock"

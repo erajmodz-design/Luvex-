@@ -153,6 +153,11 @@ public class PlayerActivity extends Activity {
                         seekBar.setProgress(pos);
                         txtCurrentTime.setText(formatTime(pos));
                     }
+                    updateNextButton(pos, dur);
+                    if (sleepAtEnd && dur > 0 && dur - pos <= 1000) {
+                        sleepAtEnd = false;
+                        startSleepFade();
+                    }
                 } catch (Exception ignored) {}
             }
             handler.postDelayed(this, 500);
@@ -261,7 +266,7 @@ public class PlayerActivity extends Activity {
 
         findViewById(R.id.btnAudioTrack).setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                showAudioTrackDialog();
+                showPlayerMenu();
                 resetHideTimer();
             }
         });
@@ -439,6 +444,12 @@ public class PlayerActivity extends Activity {
         gestureDetector.setIsLongpressEnabled(false);
 
         txtSeekCapsule = (TextView) findViewById(R.id.txtSeekCapsule);
+        btnNextEpisode = (TextView) findViewById(R.id.btnNextEpisode);
+        btnNextEpisode.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                switchVideo(1);
+            }
+        });
 
         findViewById(R.id.playerRoot).setOnTouchListener(new View.OnTouchListener() {
             @Override
@@ -472,6 +483,7 @@ public class PlayerActivity extends Activity {
         }
         savePosition();
         playlistIndex = (playlistIndex + dir + playlistUris.size()) % playlistUris.size();
+        if (btnNextEpisode != null) btnNextEpisode.setVisibility(View.GONE);
         videoUriStr = playlistUris.get(playlistIndex);
         String newTitle = (playlistTitles != null && playlistIndex < playlistTitles.size())
                 ? playlistTitles.get(playlistIndex) : "Видео";
@@ -579,6 +591,9 @@ public class PlayerActivity extends Activity {
                             }
                             if (speedIndex != 0) {
                                 mediaPlayer.setRate(speeds[speedIndex]);
+                            }
+                            if (boostPct != 100) {
+                                mediaPlayer.setVolume(boostPct);
                             }
                             handler.post(updateProgress);
                             resetHideTimer();
@@ -1183,6 +1198,128 @@ public class PlayerActivity extends Activity {
         return cm;
     }
 
+    // ---------- Меню плеера: звук/субтитры, усиление, таймер сна ----------
+    private int boostPct = 100;
+    private boolean sleepAtEnd = false;
+    private TextView btnNextEpisode;
+    private final Runnable sleepRun = new Runnable() {
+        @Override public void run() {
+            startSleepFade();
+        }
+    };
+    private int fadeStep = 0;
+    private final Runnable fadeRun = new Runnable() {
+        @Override public void run() {
+            if (mediaPlayer == null) return;
+            fadeStep++;
+            int steps = 20;
+            try {
+                if (fadeStep >= steps) {
+                    mediaPlayer.pause();
+                    mediaPlayer.setVolume(boostPct);
+                    isPlayingState = false;
+                    btnPlayPause.setImageResource(R.drawable.ic_play);
+                    showGestureText("Таймер сна: пауза");
+                    return;
+                }
+                mediaPlayer.setVolume(Math.max(0, boostPct * (steps - fadeStep) / steps));
+            } catch (Throwable ignored) {
+            }
+            handler.postDelayed(this, 150);
+        }
+    };
+
+    private void startSleepFade() {
+        handler.removeCallbacks(fadeRun);
+        fadeStep = 0;
+        handler.post(fadeRun);
+    }
+
+    private void showPlayerMenu() {
+        String sleepState = sleepAtEnd ? "до конца видео" : (sleepActive ? "включён" : "выкл");
+        final String[] items = {
+                "🔊 Аудио и субтитры",
+                "🔉 Усиление звука: " + boostPct + "%",
+                "😴 Таймер сна: " + sleepState
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("Меню плеера")
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        if (which == 0) showAudioTrackDialog();
+                        else if (which == 1) showBoostDialog();
+                        else showSleepDialog();
+                    }
+                })
+                .setNegativeButton("Закрыть", null)
+                .show();
+    }
+
+    private void showBoostDialog() {
+        final int[] vals = {100, 125, 150, 175, 200};
+        String[] labels = new String[vals.length];
+        int checked = 0;
+        for (int i = 0; i < vals.length; i++) {
+            labels[i] = vals[i] + "%" + (vals[i] > 100 ? "  (может искажать звук)" : "");
+            if (vals[i] == boostPct) checked = i;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Усиление звука")
+                .setSingleChoiceItems(labels, checked, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        boostPct = vals[which];
+                        try {
+                            if (mediaPlayer != null) mediaPlayer.setVolume(boostPct);
+                        } catch (Throwable ignored) {
+                        }
+                        showGestureText("Усиление звука: " + boostPct + "%");
+                        d.dismiss();
+                    }
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private boolean sleepActive = false;
+
+    private void showSleepDialog() {
+        final String[] labels = {"Выкл", "15 минут", "30 минут", "45 минут", "60 минут", "До конца видео"};
+        final int[] mins = {0, 15, 30, 45, 60, -1};
+        new AlertDialog.Builder(this)
+                .setTitle("Таймер сна")
+                .setItems(labels, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        handler.removeCallbacks(sleepRun);
+                        handler.removeCallbacks(fadeRun);
+                        try {
+                            if (mediaPlayer != null) mediaPlayer.setVolume(boostPct);
+                        } catch (Throwable ignored) {
+                        }
+                        sleepAtEnd = false;
+                        sleepActive = false;
+                        if (mins[which] > 0) {
+                            sleepActive = true;
+                            handler.postDelayed(sleepRun, mins[which] * 60000L);
+                        } else if (mins[which] < 0) {
+                            sleepAtEnd = true;
+                        }
+                        showGestureText(which == 0 ? "Таймер сна выключен" : "Таймер сна: " + labels[which]);
+                    }
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    /** За 15 секунд до конца показываем кнопку следующего видео (если оно есть в списке). */
+    private void updateNextButton(int pos, int dur) {
+        if (btnNextEpisode == null) return;
+        boolean hasNext = playlistUris != null && playlistIndex >= 0 && playlistIndex < playlistUris.size() - 1;
+        int left = dur - pos;
+        boolean show = hasNext && !isLocked && dur > 0 && left > 0 && left <= 15000;
+        int vis = show ? View.VISIBLE : View.GONE;
+        if (btnNextEpisode.getVisibility() != vis) btnNextEpisode.setVisibility(vis);
+    }
+
     private void showAudioTrackDialog() {
         if (mediaPlayer == null || !isPrepared) {
             Toast.makeText(this, "Видео ещё загружается", Toast.LENGTH_SHORT).show();
@@ -1522,6 +1659,9 @@ public class PlayerActivity extends Activity {
         super.onDestroy();
         handler.removeCallbacks(updateProgress);
         handler.removeCallbacks(hideControls);
+        handler.removeCallbacks(sleepRun);
+        handler.removeCallbacks(fadeRun);
+        handler.removeCallbacks(longPressRun);
         handler.removeCallbacks(hideGestureInfo);
         releaseVlcPlayer();
     }
