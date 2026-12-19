@@ -121,6 +121,8 @@ public class MainActivity extends Activity {
         long durMs;
         long sizeBytes;
         long dateAddedSec;
+        long dateModifiedSec;
+        String thumbPath;
         int height;
         boolean isNew;
         Uri uri;
@@ -681,9 +683,64 @@ public class MainActivity extends Activity {
         return frame;
     }
 
+    private VideoItem findItem(long id) {
+        for (int i = 0; i < allVideos.size(); i++) {
+            if (allVideos.get(i).id == id) return allVideos.get(i);
+        }
+        return null;
+    }
+
     private Bitmap extractThumb(long videoId) {
-        Bitmap cached = thumbCache.get(videoId);
-        if (cached != null) return cached;
+        return extractThumb(findItem(videoId), videoId);
+    }
+
+    /** Память -> WEBP на диске -> генерация кадра (с сохранением в WEBP и в БД). */
+    private Bitmap extractThumb(VideoItem item, long videoId) {
+        Bitmap mem = thumbCache.get(videoId);
+        if (mem != null) return mem;
+
+        if (item != null && item.thumbPath != null) {
+            File f = new File(item.thumbPath);
+            if (f.exists()) {
+                Bitmap fromDisk = android.graphics.BitmapFactory.decodeFile(item.thumbPath);
+                if (fromDisk != null) {
+                    thumbCache.put(videoId, fromDisk);
+                    return fromDisk;
+                }
+            }
+            item.thumbPath = null;
+        }
+
+        Bitmap bmp = generateThumb(videoId);
+        if (bmp == null) return null;
+        thumbCache.put(videoId, bmp);
+
+        if (item != null) {
+            java.io.FileOutputStream out = null;
+            try {
+                File dir = new File(getCacheDir(), "thumbs");
+                if (!dir.exists()) dir.mkdirs();
+                File target = new File(dir, videoId + "_" + item.dateModifiedSec + ".webp");
+                out = new java.io.FileOutputStream(target);
+                Bitmap.CompressFormat fmt = (Build.VERSION.SDK_INT >= 30)
+                        ? Bitmap.CompressFormat.WEBP_LOSSY : Bitmap.CompressFormat.WEBP;
+                if (bmp.compress(fmt, 80, out)) {
+                    item.thumbPath = target.getAbsolutePath();
+                    VideoCache.get(this).setThumb(videoId, item.thumbPath);
+                }
+            } catch (Throwable t) {
+                android.util.Log.w("Luvex", "thumb save failed", t);
+            } finally {
+                try {
+                    if (out != null) out.close();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return bmp;
+    }
+
+    private Bitmap generateThumb(long videoId) {
         Bitmap result = null;
         Uri uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, videoId);
 
@@ -719,7 +776,7 @@ public class MainActivity extends Activity {
 
         if (result == null && Build.VERSION.SDK_INT >= 29) {
             try {
-                result = getContentResolver().loadThumbnail(uri, new android.util.Size(480, 270), null);
+                result = getContentResolver().loadThumbnail(uri, new android.util.Size(320, 180), null);
             } catch (Throwable t) {
                 android.util.Log.w("Luvex", "loadThumbnail failed for " + videoId, t);
             }
@@ -731,7 +788,6 @@ public class MainActivity extends Activity {
             } catch (Throwable ignored) {
             }
         }
-        if (result != null) thumbCache.put(videoId, result);
         return result;
     }
 
@@ -829,12 +885,24 @@ public class MainActivity extends Activity {
         overridePendingTransition(R.anim.frost_enter, R.anim.frost_pop_exit);
     }
 
-    private void loadVideos() {
-        allVideos.clear();
-        folderItems.clear();
-        Map<String, FolderItem> folderMap = new HashMap<String, FolderItem>();
+    private int loadGen = 0;
 
-        long nowSec = System.currentTimeMillis() / 1000L;
+    /** Достраивает вычисляемые поля из сырых (id, путь, длительность, размер, высота). */
+    private void finishItem(VideoItem item, long nowSec) {
+        if (item.title == null) item.title = "Video";
+        if (item.path == null) item.path = "";
+        File parent = (item.path.length() > 0) ? new File(item.path).getParentFile() : null;
+        item.folderPath = (parent != null) ? parent.getAbsolutePath() : "/Видео";
+        item.folderName = (parent != null && parent.getName().length() > 0) ? parent.getName() : "Видео";
+        item.isNew = (nowSec - item.dateAddedSec) < (48 * 3600);
+        item.duration = formatDuration(item.durMs);
+        String res = (item.height > 0) ? (item.height + "p") : "HD";
+        item.info = res + " • " + formatSize(item.sizeBytes);
+        item.uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, item.id);
+    }
+
+    private List<VideoItem> queryMediaStore() {
+        List<VideoItem> out = new ArrayList<VideoItem>();
         String[] proj = {
                 MediaStore.Video.Media._ID,
                 MediaStore.Video.Media.DISPLAY_NAME,
@@ -842,58 +910,63 @@ public class MainActivity extends Activity {
                 MediaStore.Video.Media.SIZE,
                 MediaStore.Video.Media.HEIGHT,
                 MediaStore.Video.Media.DATE_ADDED,
-                MediaStore.Video.Media.DATA
+                MediaStore.Video.Media.DATA,
+                MediaStore.Video.Media.DATE_MODIFIED
         };
-
         Cursor cursor = null;
         try {
             cursor = getContentResolver().query(
                     MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
                     proj, null, null,
-                    MediaStore.Video.Media.DATE_ADDED + " DESC"
-            );
-
+                    MediaStore.Video.Media.DATE_ADDED + " DESC");
             if (cursor != null) {
                 while (cursor.moveToNext()) {
                     VideoItem item = new VideoItem();
                     item.id = cursor.getLong(0);
                     item.title = cursor.getString(1);
-                    if (item.title == null) item.title = "Video";
                     item.durMs = cursor.getLong(2);
                     item.sizeBytes = cursor.getLong(3);
                     item.height = cursor.getInt(4);
                     item.dateAddedSec = cursor.getLong(5);
                     item.path = cursor.getString(6);
-                    if (item.path == null) item.path = "";
-
-                    File parent = (item.path.length() > 0) ? new File(item.path).getParentFile() : null;
-                    item.folderPath = (parent != null) ? parent.getAbsolutePath() : "/Видео";
-                    item.folderName = (parent != null && parent.getName().length() > 0) ? parent.getName() : "Видео";
-
-                    item.isNew = (nowSec - item.dateAddedSec) < (48 * 3600);
-                    item.duration = formatDuration(item.durMs);
-                    String res = (item.height > 0) ? (item.height + "p") : "HD";
-                    item.info = res + " • " + formatSize(item.sizeBytes);
-                    item.uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, item.id);
-                    allVideos.add(item);
-
-                    FolderItem f = folderMap.get(item.folderPath);
-                    if (f == null) {
-                        f = new FolderItem();
-                        f.path = item.folderPath;
-                        f.name = item.folderName;
-                        folderMap.put(item.folderPath, f);
-                    }
-                    f.count++;
-                    f.totalBytes += item.sizeBytes;
+                    item.dateModifiedSec = cursor.getLong(7);
+                    out.add(item);
                 }
             }
         } catch (Exception e) {
-            Toast.makeText(this, "Ошибка: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+            android.util.Log.w("Luvex", "MediaStore query failed", e);
         } finally {
             if (cursor != null) cursor.close();
         }
+        return out;
+    }
 
+    private static String signature(List<VideoItem> list) {
+        StringBuilder sb = new StringBuilder(list.size() * 12);
+        for (int i = 0; i < list.size(); i++) {
+            VideoItem v = list.get(i);
+            sb.append(v.id).append(':').append(v.dateModifiedSec).append(':').append(v.sizeBytes).append(';');
+        }
+        return sb.toString();
+    }
+
+    private void applyLoaded(List<VideoItem> list) {
+        allVideos.clear();
+        allVideos.addAll(list);
+        folderItems.clear();
+        Map<String, FolderItem> folderMap = new HashMap<String, FolderItem>();
+        for (int i = 0; i < list.size(); i++) {
+            VideoItem item = list.get(i);
+            FolderItem f = folderMap.get(item.folderPath);
+            if (f == null) {
+                f = new FolderItem();
+                f.path = item.folderPath;
+                f.name = item.folderName;
+                folderMap.put(item.folderPath, f);
+            }
+            f.count++;
+            f.totalBytes += item.sizeBytes;
+        }
         folderItems.addAll(folderMap.values());
         Collections.sort(folderItems, new Comparator<FolderItem>() {
             @Override
@@ -901,8 +974,52 @@ public class MainActivity extends Activity {
                 return a.name.compareToIgnoreCase(b.name);
             }
         });
-
+        shownSignature = signature(list);
         refreshTabContent(0);
+    }
+
+    private String shownSignature = "";
+
+    /**
+     * Сначала мгновенно показывает список из локальной БД, затем в фоне сверяет его с MediaStore
+     * и обновляет только то, что реально изменилось.
+     */
+    private void loadVideos() {
+        final int gen = ++loadGen;
+        final boolean showCachedFirst = allVideos.isEmpty();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final long nowSec = System.currentTimeMillis() / 1000L;
+                VideoCache db = VideoCache.get(MainActivity.this);
+
+                if (showCachedFirst) {
+                    final List<VideoItem> cached = db.readAll();
+                    if (!cached.isEmpty()) {
+                        for (int i = 0; i < cached.size(); i++) finishItem(cached.get(i), nowSec);
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (gen == loadGen) applyLoaded(cached);
+                            }
+                        });
+                    }
+                }
+
+                final List<VideoItem> fresh = queryMediaStore();
+                for (int i = 0; i < fresh.size(); i++) finishItem(fresh.get(i), nowSec);
+                db.sync(fresh);
+                final String sig = signature(fresh);
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (gen != loadGen) return;
+                        if (sig.equals(shownSignature) && !allVideos.isEmpty()) return;
+                        applyLoaded(fresh);
+                    }
+                });
+            }
+        }).start();
     }
 
     private void applyFilter() {
@@ -1333,7 +1450,7 @@ public class MainActivity extends Activity {
                     public void run() {
                         // строка уже переиспользована при прокрутке - не тратим время
                         if (!Long.valueOf(item.id).equals(thumb.getTag())) return;
-                        final Bitmap bmp = extractThumb(item.id);
+                        final Bitmap bmp = extractThumb(item, item.id);
                         thumb.post(new Runnable() {
                             @Override
                             public void run() {
