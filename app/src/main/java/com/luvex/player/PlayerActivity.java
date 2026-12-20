@@ -465,7 +465,7 @@ public class PlayerActivity extends Activity {
             public void onStopTrackingTouch(SeekBar bar) {
                 isDragging = false;
                 if (mediaPlayer != null && isPrepared) {
-                    mediaPlayer.setTime(bar.getProgress());
+                    seekTo(bar.getProgress());
                 }
                 resetHideTimer();
             }
@@ -604,7 +604,7 @@ public class PlayerActivity extends Activity {
             libVLC = PlayerHolder.libVLC;
             activePfd = PlayerHolder.pfd;
         }
-        PlayerHolder.mp = null; PlayerHolder.libVLC = null; PlayerHolder.pfd = null;
+        PlayerHolder.mp = null; PlayerHolder.pfd = null;
         PlayerHolder.uri = null; PlayerHolder.activityOwns = false; PlayerHolder.ended = false;
         if (mediaPlayer != null) {
             try {
@@ -614,12 +614,7 @@ public class PlayerActivity extends Activity {
             } catch (Exception ignored) {}
             mediaPlayer = null;
         }
-        if (libVLC != null) {
-            try {
-                libVLC.release();
-            } catch (Exception ignored) {}
-            libVLC = null;
-        }
+        libVLC = null; // общий LibVLC живёт в PlayerHolder
         if (activePfd != null) {
             try {
                 activePfd.close();
@@ -737,12 +732,7 @@ public class PlayerActivity extends Activity {
             didRestorePos = false;
             isPrepared = false;
 
-            ArrayList<String> options = new ArrayList<String>();
-            options.add("--no-drop-late-frames");
-            options.add("--no-skip-frames");
-            options.add("--network-caching=1500");
-
-            libVLC = new LibVLC(this, options);
+            libVLC = PlayerHolder.lib(this);
             mediaPlayer = new MediaPlayer(libVLC);
             mediaPlayer.attachViews(vlcVideoLayout, null, false, true);
             applyAspectMode();
@@ -763,8 +753,7 @@ public class PlayerActivity extends Activity {
             media.release();
 
             mediaPlayer.setEventListener(playerListener);
-            PlayerHolder.libVLC = libVLC;
-            PlayerHolder.mp = mediaPlayer;
+                        PlayerHolder.mp = mediaPlayer;
             PlayerHolder.pfd = activePfd;
             PlayerHolder.uri = videoUriStr;
             PlayerHolder.title = txtTitle != null ? txtTitle.getText().toString() : "Видео";
@@ -2357,7 +2346,7 @@ public class PlayerActivity extends Activity {
 
     // ---------- Жесты: перемотка, яркость/громкость, удержание 2.0x ----------
     private static final int G_NONE = 0, G_SEEK = 1, G_VOL = 2, G_BRIGHT = 3, G_LONG = 4, G_IGNORE = 5;
-    private static final float G_DECIDE_PX = 25f;
+    private static final float G_DECIDE_PX = 18f;
     private static final float G_LONG_SLOP_PX = 20f;
     private static final long G_LONG_MS = 350L;
     private int gMode = G_NONE;
@@ -2451,7 +2440,7 @@ public class PlayerActivity extends Activity {
                 if (dist > G_LONG_SLOP_PX) handler.removeCallbacks(longPressRun);
                 if (dist > G_DECIDE_PX && w > 0 && h > 0) {
                     handler.removeCallbacks(longPressRun);
-                    if (Math.abs(dx) > Math.abs(dy)) {
+                    if (Math.abs(dx) > Math.abs(dy) * 0.75f) {
                         gMode = G_SEEK;
                         gStartTime = mediaPlayer.getTime();
                     } else if (gDownX > w / 2.0f) {
@@ -2467,7 +2456,7 @@ public class PlayerActivity extends Activity {
             }
             if (gMode == G_SEEK) {
                 long dur = mediaPlayer.getLength();
-                float span = dur > 0 ? Math.min(180000f, Math.max(30000f, dur / 4f)) : 120000f;
+                float span = dur > 0 ? Math.min((float) dur, Math.min(240000f, Math.max(20000f, dur / 3f))) : 120000f;
                 float effDx = dx - Math.signum(dx) * G_DECIDE_PX;
                 long target = gStartTime + (long) (effDx / Math.max(1, w) * span);
                 if (target < 0) target = 0;
@@ -2480,7 +2469,11 @@ public class PlayerActivity extends Activity {
                 animOut(txtGestureInfo);
                 animOut(levelPill);
                 animIn(seekCapsule, 0);
-                // реальный seek - только при отпускании пальца
+                long nowMs = System.currentTimeMillis();
+                if (nowMs - lastScrubAt > 140) {
+                    lastScrubAt = nowMs;
+                    seekTo(target); // живой предпросмотр кадра во время движения пальца
+                }
             } else if (gMode == G_VOL) {
                 int next = Math.round(gStartVol - (dy - Math.signum(dy) * G_DECIDE_PX) / h * maxVolume * 1.3f);
                 if (next < 0) next = 0;
@@ -2505,7 +2498,7 @@ public class PlayerActivity extends Activity {
             handler.removeCallbacks(longPressRun);
             boolean used = gUsed;
             if (gMode == G_SEEK && act == MotionEvent.ACTION_UP) {
-                mediaPlayer.setTime(gSeekTarget);
+                seekTo(gSeekTarget);
                 seekBar.setProgress((int) gSeekTarget);
                 txtCurrentTime.setText(formatTime((int) gSeekTarget));
             }
@@ -2518,13 +2511,31 @@ public class PlayerActivity extends Activity {
         return gUsed;
     }
 
+    private java.lang.reflect.Method fastSeekMethod;
+    private boolean fastSeekLooked = false;
+    private long lastScrubAt = 0;
+
+    /** Быстрая перемотка (по ключевым кадрам): без зависаний; если метода нет - обычная. */
+    private void seekTo(long ms) {
+        if (mediaPlayer == null) return;
+        if (!fastSeekLooked) {
+            fastSeekLooked = true;
+            try { fastSeekMethod = MediaPlayer.class.getMethod("setTime", long.class, boolean.class); }
+            catch (Throwable ignored) { fastSeekMethod = null; }
+        }
+        try {
+            if (fastSeekMethod != null) { fastSeekMethod.invoke(mediaPlayer, ms, true); return; }
+        } catch (Throwable ignored) { }
+        mediaPlayer.setTime(ms);
+    }
+
     private void skipBy(int deltaMs) {
         if (mediaPlayer == null || !isPrepared) return;
         long target = mediaPlayer.getTime() + deltaMs;
         long dur = mediaPlayer.getLength();
         if (target < 0) target = 0;
         if (dur > 0 && target > dur) target = dur;
-        mediaPlayer.setTime(target);
+        seekTo(target);
         seekBar.setProgress((int) target);
         txtCurrentTime.setText(formatTime((int) target));
     }
