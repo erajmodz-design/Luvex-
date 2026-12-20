@@ -70,11 +70,18 @@ public class PlayerActivity extends Activity {
     private SeekBar seekBar;
     private TextView txtCurrentTime, txtTotalTime, txtGestureInfo, btnSpeed, txtTitle;
 
-    private LinearLayout adjustPanel, adjustStandardBox, adjustHslBox, adjustCurvesBox;
+    private LinearLayout adjustPanel, adjustStandardBox, adjustCurvesBox;
+    private View adjustHslBox;
+    private CurvesView hslCurvesView;
+    private LinearLayout hslCurveChannelsRow;
+    private final float[] hslCurve = {0f, 0f, 0f};
+    private int selectedHslCurve = 0;
+    private final List<TextView> hslCurveChips = new ArrayList<TextView>();
+    private float curveContrast = 1f;
     private ScrollView filtersBox;
     private LinearLayout adjustItemsContainer, filtersContainer, curveChannelsRow;
     private TextView tabFilters, tabAdjust, txtAdjustName, txtAdjustVal;
-    private SeekBar seekAdjust, seekHslHue, seekHslSat, seekHslLight, seekCurveVal;
+    private SeekBar seekAdjust, seekHslHue, seekHslSat, seekHslLight;
 
     private final Handler handler = new Handler();
     private boolean isDragging = false;
@@ -751,7 +758,7 @@ public class PlayerActivity extends Activity {
         adjustPanel = (LinearLayout) findViewById(R.id.adjustPanel);
         filtersBox = (ScrollView) findViewById(R.id.filtersBox);
         adjustStandardBox = (LinearLayout) findViewById(R.id.adjustStandardBox);
-        adjustHslBox = (LinearLayout) findViewById(R.id.adjustHslBox);
+        adjustHslBox = findViewById(R.id.adjustHslBox);
         adjustCurvesBox = (LinearLayout) findViewById(R.id.adjustCurvesBox);
         adjustItemsContainer = (LinearLayout) findViewById(R.id.adjustItemsContainer);
         filtersContainer = (LinearLayout) findViewById(R.id.filtersContainer);
@@ -766,25 +773,28 @@ public class PlayerActivity extends Activity {
         seekHslHue = (SeekBar) findViewById(R.id.seekHslHue);
         seekHslSat = (SeekBar) findViewById(R.id.seekHslSat);
         seekHslLight = (SeekBar) findViewById(R.id.seekHslLight);
-        seekCurveVal = (SeekBar) findViewById(R.id.seekCurveVal);
         curvesView = (CurvesView) findViewById(R.id.curvesView);
         if (curvesView != null) {
             curvesView.setOnCurveChangeListener(new CurvesView.OnCurveChangeListener() {
                 @Override
-                public void onCurveChanged(int channel, float value) {
-                    curveValues[channel] = value;
-                    if (channel == 0) curveRGB = value;
-                    else if (channel == 1) curveR = value;
-                    else if (channel == 2) curveG = value;
-                    else curveB = value;
-                    if (channel == selectedCurveChannel) {
-                        seekCurveVal.setProgress(Math.round(value * 100f) + 100);
-                    }
+                public void onCurveChanged(int channel) {
+                    recomputeCurves();
                     updateAdjDots();
                     updateFilterOverlay();
                 }
             });
         }
+        hslCurvesView = (CurvesView) findViewById(R.id.hslCurvesView);
+        hslCurveChannelsRow = (LinearLayout) findViewById(R.id.hslCurveChannelsRow);
+        hslCurvesView.setChannels(new int[]{0xFFE59A38, 0xFFFF2D95, 0xFFFFFFFF});
+        hslCurvesView.setOnCurveChangeListener(new CurvesView.OnCurveChangeListener() {
+            @Override
+            public void onCurveChanged(int channel) {
+                recomputeCurves();
+                updateAdjDots();
+                updateFilterOverlay();
+            }
+        });
 
         findViewById(R.id.btnCloseAdjust).setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { hideAdjustPanelSmooth(); }
@@ -804,8 +814,9 @@ public class PlayerActivity extends Activity {
                 seekHslHue.setProgress(100);
                 seekHslSat.setProgress(100);
                 seekHslLight.setProgress(100);
-                seekCurveVal.setProgress(100);
                 if (curvesView != null) curvesView.resetAll();
+                if (hslCurvesView != null) hslCurvesView.resetAll();
+                recomputeCurves();
                 currentFilterPreset = 0;
                 hslHue = 0f;
                 hslSat = 0f;
@@ -1025,41 +1036,22 @@ public class PlayerActivity extends Activity {
             }
         });
 
-        String[] chNames = {"RGB", "Красный", "Зелёный", "Синий"};
-        for (int i = 0; i < chNames.length; i++) {
+        int[] dotColors = {0xFFFFFFFF, 0xFFFF453A, 0xFF32D74B, 0xFF0A84FF};
+        for (int i = 0; i < dotColors.length; i++) {
             final int ch = i;
-            TextView c = new TextView(this);
-            c.setText(chNames[i]);
-            c.setTextSize(11);
-            c.setPadding(20, 10, 20, 10);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            lp.rightMargin = 10;
-            c.setLayoutParams(lp);
-            c.setOnClickListener(new View.OnClickListener() {
+            curveChips.add(makeDotChip(curveChannelsRow, dotColors[i], new View.OnClickListener() {
                 @Override public void onClick(View v) { selectCurveChannel(ch); }
-            });
-            curveChips.add(c);
-            curveChannelsRow.addView(c);
+            }));
         }
         selectCurveChannel(0);
-
-        seekCurveVal.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
-                if (!fromUser) return;
-                float val = (progress - 100) / 100f;
-                curveValues[selectedCurveChannel] = val;
-                if (selectedCurveChannel == 0) curveRGB = val;
-                else if (selectedCurveChannel == 1) curveR = val;
-                else if (selectedCurveChannel == 2) curveG = val;
-                else curveB = val;
-                if (curvesView != null) curvesView.setChannelValue(selectedCurveChannel, val);
-                updateAdjDots();
-                updateFilterOverlay();
-            }
-            @Override public void onStartTrackingTouch(SeekBar bar) {}
-            @Override public void onStopTrackingTouch(SeekBar bar) {}
-        });
+        int[] hslDots = {0xFFE59A38, 0xFFFF2D95, 0xFFFFFFFF};
+        for (int i = 0; i < hslDots.length; i++) {
+            final int ch = i;
+            hslCurveChips.add(makeDotChip(hslCurveChannelsRow, hslDots[i], new View.OnClickListener() {
+                @Override public void onClick(View v) { selectHslCurve(ch); }
+            }));
+        }
+        selectHslCurve(0);
     }
 
     private ColorMatrixColorFilter buildFilterPreviewColorFilter(int p) {
@@ -1094,8 +1086,42 @@ public class PlayerActivity extends Activity {
             c.setBackgroundResource(i == ch ? R.drawable.bg_chip_active : R.drawable.bg_chip);
             c.setTextColor(i == ch ? 0xFFE59A38 : 0xFFC7C7CC);
         }
-        seekCurveVal.setProgress(Math.round(curveValues[ch] * 100f) + 100);
         if (curvesView != null) curvesView.setActiveChannel(ch);
+    }
+
+    private TextView makeDotChip(LinearLayout row, int color, View.OnClickListener l) {
+        TextView c = new TextView(this);
+        c.setText("●");
+        c.setTextColor(color);
+        c.setTextSize(18);
+        c.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(42), dp(34));
+        lp.rightMargin = dp(8);
+        c.setLayoutParams(lp);
+        c.setOnClickListener(l);
+        row.addView(c);
+        return c;
+    }
+
+    private void selectHslCurve(int ch) {
+        selectedHslCurve = ch;
+        for (int i = 0; i < hslCurveChips.size(); i++) {
+            hslCurveChips.get(i).setBackgroundResource(i == ch ? R.drawable.bg_chip_active : R.drawable.bg_chip);
+        }
+        if (hslCurvesView != null) hslCurvesView.setActiveChannel(ch);
+    }
+
+    /** Пересчитывает эквивалентные значения из кривых (ColorMatrix не умеет нелинейность). */
+    private void recomputeCurves() {
+        if (curvesView != null) {
+            for (int i = 0; i < 4; i++) curveValues[i] = curvesView.getValue(i);
+            curveRGB = curveValues[0]; curveR = curveValues[1];
+            curveG = curveValues[2]; curveB = curveValues[3];
+            curveContrast = Math.max(0.4f, Math.min(1.8f, curvesView.getSlope(0)));
+        }
+        if (hslCurvesView != null) {
+            for (int i = 0; i < 3; i++) hslCurve[i] = hslCurvesView.getValue(i);
+        }
     }
 
     private void updateAdjDots() {
@@ -1104,10 +1130,11 @@ public class PlayerActivity extends Activity {
             if (i == 16) {
                 modified = Math.abs(hslHue) > 0.01f
                         || Math.abs(hslSat) > 0.01f
-                        || Math.abs(hslLight) > 0.01f;
+                        || Math.abs(hslLight) > 0.01f
+                        || (hslCurvesView != null && (hslCurvesView.isModified(0) || hslCurvesView.isModified(1) || hslCurvesView.isModified(2)));
             } else if (i == 17) {
-                for (float cv : curveValues) {
-                    if (Math.abs(cv) > 0.01f) { modified = true; break; }
+                for (int k = 0; k < 4; k++) {
+                    if (curvesView != null && curvesView.isModified(k)) { modified = true; break; }
                 }
             } else {
                 modified = Math.abs(adjValues[i]) > 0.01f;
@@ -1166,6 +1193,10 @@ public class PlayerActivity extends Activity {
             for (float v : curveValues) {
                 if (Math.abs(v) > 0.01f) { hasAny = true; break; }
             }
+            if (Math.abs(curveContrast - 1f) > 0.01f) hasAny = true;
+            for (float v : hslCurve) {
+                if (Math.abs(v) > 0.01f) hasAny = true;
+            }
         }
 
         if (Build.VERSION.SDK_INT >= 31) {
@@ -1210,6 +1241,9 @@ public class PlayerActivity extends Activity {
         else if (pr == 21) { contrast = 1.15f; sat = 1.22f; brightOffset = 22f; } // HD Яркий
 
         // User adjustments
+        float eHue = hslHue + hslCurve[0];
+        float eSat = hslSat + hslCurve[1];
+        float eLight = hslLight + hslCurve[2];
         float autoC = adjValues[0];
         float colorC = adjValues[1];
         float brightness = adjValues[2];
@@ -1226,11 +1260,12 @@ public class PlayerActivity extends Activity {
         float clarity = adjValues[15];
 
         contrast *= (1f + adjContrast * 0.75f + autoC * 0.25f + clarity * 0.30f + sharpness * 0.20f - fade * 0.25f);
-        sat *= (1f + adjSat * 0.90f + hslSat * 0.90f + vibrance * 0.55f + colorC * 0.25f);
+        sat *= (1f + adjSat * 0.90f + eSat * 0.90f + vibrance * 0.55f + colorC * 0.25f);
+        contrast *= 1f + (curveContrast - 1f) * 0.9f;
         if (sat < 0f) sat = 0f;
         if (contrast < 0.2f) contrast = 0.2f;
 
-        brightOffset += (brightness * 75f) + (hslLight * 60f) + (curveRGB * 65f)
+        brightOffset += (brightness * 75f) + (eLight * 60f) + (curveRGB * 65f)
                 + (shadows * 32f) + (whites * 36f) - (blacks * 36f) + (fade * 28f);
 
         // Temperature & Tint
@@ -1244,8 +1279,8 @@ public class PlayerActivity extends Activity {
         cm.postConcat(satMat);
 
         // 2. Hue rotation (HSL)
-        if (Math.abs(hslHue) > 0.01f) {
-            float angle = hslHue * 180f;
+        if (Math.abs(eHue) > 0.01f) {
+            float angle = eHue * 180f;
             float rad = (float) Math.toRadians(angle);
             float cos = (float) Math.cos(rad);
             float sin = (float) Math.sin(rad);
@@ -1333,6 +1368,8 @@ public class PlayerActivity extends Activity {
                 .putString("profile_adj", csv(adjValues))
                 .putString("profile_curves", csv(curveValues))
                 .putString("profile_hsl", hslHue + "," + hslSat + "," + hslLight)
+                .putString("profile_pts", curvesView != null ? curvesView.serialize() : "")
+                .putString("profile_hslpts", hslCurvesView != null ? hslCurvesView.serialize() : "")
                 .putInt("profile_boost", boostPct)
                 .apply();
     }
@@ -1342,21 +1379,17 @@ public class PlayerActivity extends Activity {
             SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
             if (!sp.getBoolean("profile_saved", false) || !sp.getBoolean("pref_profile_auto", true)) return;
             parseCsv(sp.getString("profile_adj", null), adjValues);
-            parseCsv(sp.getString("profile_curves", null), curveValues);
+            if (curvesView != null) curvesView.deserialize(sp.getString("profile_pts", null));
+            if (hslCurvesView != null) hslCurvesView.deserialize(sp.getString("profile_hslpts", null));
+            recomputeCurves();
             float[] hsl = new float[3];
             parseCsv(sp.getString("profile_hsl", null), hsl);
             hslHue = hsl[0]; hslSat = hsl[1]; hslLight = hsl[2];
-            curveRGB = curveValues[0]; curveR = curveValues[1];
-            curveG = curveValues[2]; curveB = curveValues[3];
             currentFilterPreset = sp.getInt("profile_preset", 0);
             boostPct = sp.getInt("profile_boost", 100);
             seekHslHue.setProgress(Math.round(hslHue * 100f) + 100);
             seekHslSat.setProgress(Math.round(hslSat * 100f) + 100);
             seekHslLight.setProgress(Math.round(hslLight * 100f) + 100);
-            if (curvesView != null) {
-                for (int i = 0; i < 4; i++) curvesView.setChannelValue(i, curveValues[i]);
-            }
-            seekCurveVal.setProgress(Math.round(curveValues[selectedCurveChannel] * 100f) + 100);
             updateFilterOverlay();
             updateAdjDots();
             selectAdjItem(selectedAdj);

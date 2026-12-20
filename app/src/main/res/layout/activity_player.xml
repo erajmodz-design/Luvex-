@@ -613,13 +613,18 @@
         </LinearLayout>
 
         <!-- HSL Subpanel -->
-        <LinearLayout
+        <ScrollView
             android:id="@+id/adjustHslBox"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
-            android:orientation="vertical"
+            android:scrollbars="none"
             android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
 
             <TextView
                 android:id="@+id/btnHslBack"
@@ -690,7 +695,29 @@
                 android:progressDrawable="@drawable/seekbar_amber"
                 android:splitTrack="false"
                 android:thumb="@drawable/seekbar_thumb" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="Кривые"
+                android:textColor="#C7C7CC"
+                android:textSize="11sp" />
+
+            <LinearLayout
+                android:id="@+id/hslCurveChannelsRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:paddingTop="6dp"
+                android:paddingBottom="6dp" />
+
+            <com.luvex.player.CurvesView
+                android:id="@+id/hslCurvesView"
+                android:layout_width="match_parent"
+                android:layout_height="170dp" />
         </LinearLayout>
+        </ScrollView>
 
         <!-- Curves Subpanel -->
         <LinearLayout
@@ -726,17 +753,13 @@
                 android:layout_weight="1"
                 android:layout_marginBottom="8dp" />
 
-            <SeekBar
-                android:id="@+id/seekCurveVal"
+            <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:max="200"
-                android:maxHeight="4dp"
-                android:minHeight="4dp"
-                android:progress="100"
-                android:progressDrawable="@drawable/seekbar_amber"
-                android:splitTrack="false"
-                android:thumb="@drawable/seekbar_thumb" />
+                android:gravity="center"
+                android:text="Касание — добавить точку · двойное по точке — удалить"
+                android:textColor="#8E8E93"
+                android:textSize="10sp" />
         </LinearLayout>
 
     </LinearLayout>
