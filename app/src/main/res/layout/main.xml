@@ -1128,11 +1128,26 @@
                 android:textSize="13sp"
                 android:textStyle="bold" />
 
-            <View
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="3dp"
                 android:layout_marginTop="5dp"
-                android:background="#E59A38" />
+                android:background="#33FFFFFF"
+                android:orientation="horizontal">
+
+                <View
+                    android:id="@+id/miniProgFill"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="0"
+                    android:background="#E59A38" />
+
+                <View
+                    android:id="@+id/miniProgRest"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1" />
+            </LinearLayout>
         </LinearLayout>
 
         <ImageButton

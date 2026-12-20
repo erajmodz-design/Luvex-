@@ -82,6 +82,7 @@ public class PlayerActivity extends Activity {
     private float curveContrast = 1f;
     private boolean compareHold = false;
     private boolean bgAudioActive = false;
+    private boolean keepSharedOnExit = true;
     private final android.content.BroadcastReceiver bgReceiver = new android.content.BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
             if (mediaPlayer == null || i == null) return;
@@ -262,6 +263,7 @@ public class PlayerActivity extends Activity {
         }
 
         setContentView(R.layout.activity_player);
+        stopService(new Intent(this, PlaybackService.class));
         IntentFilter bgf = new IntentFilter();
         bgf.addAction(PlaybackService.ACTION_TOGGLE);
         bgf.addAction(PlaybackService.ACTION_STOP);
@@ -586,6 +588,13 @@ public class PlayerActivity extends Activity {
     }
 
     private void releaseVlcPlayer() {
+        if (mediaPlayer == null && PlayerHolder.mp != null) {
+            mediaPlayer = PlayerHolder.mp;
+            libVLC = PlayerHolder.libVLC;
+            activePfd = PlayerHolder.pfd;
+        }
+        PlayerHolder.mp = null; PlayerHolder.libVLC = null; PlayerHolder.pfd = null;
+        PlayerHolder.uri = null; PlayerHolder.activityOwns = false; PlayerHolder.ended = false;
         if (mediaPlayer != null) {
             try {
                 mediaPlayer.stop();
@@ -623,39 +632,7 @@ public class PlayerActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
-    private void initMediaPlayer() {
-        if (videoUriStr == null) return;
-        try {
-            releaseVlcPlayer();
-            didRestorePos = false;
-            isPrepared = false;
-
-            ArrayList<String> options = new ArrayList<String>();
-            options.add("--no-drop-late-frames");
-            options.add("--no-skip-frames");
-            options.add("--network-caching=1500");
-
-            libVLC = new LibVLC(this, options);
-            mediaPlayer = new MediaPlayer(libVLC);
-            mediaPlayer.attachViews(vlcVideoLayout, null, false, true);
-            applyAspectMode();
-
-            Uri uri = Uri.parse(videoUriStr);
-            Media media = null;
-            try {
-                activePfd = getContentResolver().openFileDescriptor(uri, "r");
-                if (activePfd != null) {
-                    media = new Media(libVLC, activePfd.getFileDescriptor());
-                }
-            } catch (Exception ignored) {}
-            if (media == null) {
-                media = new Media(libVLC, uri);
-            }
-            media.setHWDecoderEnabled(true, false);
-            mediaPlayer.setMedia(media);
-            media.release();
-
-            mediaPlayer.setEventListener(new MediaPlayer.EventListener() {
+    private final MediaPlayer.EventListener playerListener = new MediaPlayer.EventListener() {
                 @Override
                 public void onEvent(MediaPlayer.Event event) {
                     if (event.type == MediaPlayer.Event.Playing) {
@@ -690,6 +667,7 @@ public class PlayerActivity extends Activity {
                             resetHideTimer();
                         }
                     } else if (event.type == MediaPlayer.Event.EndReached) {
+                        PlayerHolder.ended = true;
                         isPlayingState = false;
                         if (videoUriStr != null) {
                             getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove("pos_" + videoUriStr).apply();
@@ -700,7 +678,91 @@ public class PlayerActivity extends Activity {
                         Toast.makeText(PlayerActivity.this, "Ошибка воспроизведения файла", Toast.LENGTH_SHORT).show();
                     }
                 }
+            };
+
+    private void reattachSharedPlayer() {
+        libVLC = PlayerHolder.libVLC;
+        mediaPlayer = PlayerHolder.mp;
+        activePfd = PlayerHolder.pfd;
+        PlayerHolder.activityOwns = true;
+        didRestorePos = true;
+        isPrepared = true;
+        isSurfaceDetached = false;
+        try {
+            mediaPlayer.setEventListener(playerListener);
+            mediaPlayer.attachViews(vlcVideoLayout, null, false, true);
+            applyAspectMode();
+            boostPct = PlayerHolder.boost;
+            if (speeds[speedIndex] != 1.0f) mediaPlayer.setRate(speeds[speedIndex]);
+            int dur = (int) mediaPlayer.getLength();
+            if (dur > 0) {
+                seekBar.setMax(dur);
+                txtTotalTime.setText(formatTime(dur));
+            }
+            applySavedProfile();
+            isPlayingState = mediaPlayer.isPlaying();
+            btnPlayPause.setImageResource(isPlayingState ? R.drawable.ic_pause : R.drawable.ic_play);
+            if (!isPlayingState) {
+                forceRedrawFrame(250);
+                forceRedrawFrame(900);
+            }
+            vlcVideoLayout.post(new Runnable() {
+                @Override public void run() { updateFilterOverlay(); }
             });
+        } catch (Throwable ignored) {
+        }
+        handler.post(updateProgress);
+        resetHideTimer();
+    }
+
+    private void initMediaPlayer() {
+        if (videoUriStr == null) return;
+        if (PlayerHolder.alive() && videoUriStr.equals(PlayerHolder.uri) && !PlayerHolder.ended) {
+            reattachSharedPlayer();
+            return;
+        }
+        try {
+            releaseVlcPlayer();
+            didRestorePos = false;
+            isPrepared = false;
+
+            ArrayList<String> options = new ArrayList<String>();
+            options.add("--no-drop-late-frames");
+            options.add("--no-skip-frames");
+            options.add("--network-caching=1500");
+
+            libVLC = new LibVLC(this, options);
+            mediaPlayer = new MediaPlayer(libVLC);
+            mediaPlayer.attachViews(vlcVideoLayout, null, false, true);
+            applyAspectMode();
+
+            Uri uri = Uri.parse(videoUriStr);
+            Media media = null;
+            try {
+                activePfd = getContentResolver().openFileDescriptor(uri, "r");
+                if (activePfd != null) {
+                    media = new Media(libVLC, activePfd.getFileDescriptor());
+                }
+            } catch (Exception ignored) {}
+            if (media == null) {
+                media = new Media(libVLC, uri);
+            }
+            media.setHWDecoderEnabled(true, false);
+            mediaPlayer.setMedia(media);
+            media.release();
+
+            mediaPlayer.setEventListener(playerListener);
+            PlayerHolder.libVLC = libVLC;
+            PlayerHolder.mp = mediaPlayer;
+            PlayerHolder.pfd = activePfd;
+            PlayerHolder.uri = videoUriStr;
+            PlayerHolder.title = txtTitle != null ? txtTitle.getText().toString() : "Видео";
+            PlayerHolder.plUris = playlistUris;
+            PlayerHolder.plTitles = playlistTitles;
+            PlayerHolder.plIndex = playlistIndex;
+            PlayerHolder.boost = 100;
+            PlayerHolder.ended = false;
+            PlayerHolder.activityOwns = true;
 
             mediaPlayer.play();
         } catch (Exception e) {
@@ -2408,6 +2470,21 @@ public class PlayerActivity extends Activity {
         handler.removeCallbacks(fadeRun);
         handler.removeCallbacks(longPressRun);
         handler.removeCallbacks(hideGestureInfo);
-        releaseVlcPlayer();
+        boolean keep = isFinishing() && mediaPlayer != null && isPrepared && !PlayerHolder.ended
+                && mediaPlayer == PlayerHolder.mp && keepSharedOnExit;
+        if (keep) {
+            try {
+                if (mediaPlayer.isPlaying()) mediaPlayer.pause();
+                mediaPlayer.setEventListener(PlayerHolder.idleListener);
+                mediaPlayer.detachViews();
+            } catch (Throwable ignored) { }
+            PlayerHolder.boost = boostPct;
+            PlayerHolder.plIndex = playlistIndex;
+            PlayerHolder.title = txtTitle != null ? txtTitle.getText().toString() : PlayerHolder.title;
+            PlayerHolder.activityOwns = false;
+            mediaPlayer = null; libVLC = null; activePfd = null;
+        } else {
+            releaseVlcPlayer();
+        }
     }
 }

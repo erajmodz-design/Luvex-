@@ -140,6 +140,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        android.content.IntentFilter mf = new android.content.IntentFilter();
+        mf.addAction(PlaybackService.ACTION_TOGGLE);
+        mf.addAction(PlaybackService.ACTION_STOP);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(miniReceiver, mf, android.content.Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(miniReceiver, mf);
         setContentView(R.layout.main);
 
         if (Build.VERSION.SDK_INT >= 21) {
@@ -353,10 +358,23 @@ public class MainActivity extends Activity {
             }
         });
 
+        miniPlayer.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (PlayerHolder.alive()) {
+                    openSharedPlayer();
+                } else if (lastPlayedUri != null) {
+                    openPlayer(lastPlayedUri, txtMiniTitle.getText().toString(), -1, lastPlayedIndex);
+                }
+            }
+        });
+
         btnMiniPlay.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (lastPlayedUri != null) {
+                if (PlayerHolder.alive()) {
+                    toggleSharedPlayback();
+                } else if (lastPlayedUri != null) {
                     openPlayer(lastPlayedUri, txtMiniTitle.getText().toString(), -1, lastPlayedIndex);
                 }
             }
@@ -365,6 +383,11 @@ public class MainActivity extends Activity {
         btnMiniNext.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                if (PlayerHolder.alive()) {
+                    if (PlayerHolder.plIndex >= 0) lastPlayedIndex = PlayerHolder.plIndex;
+                    PlayerHolder.release();
+                    stopService(new Intent(MainActivity.this, PlaybackService.class));
+                }
                 if (!shownVideos.isEmpty()) {
                     lastPlayedIndex = (lastPlayedIndex + 1) % shownVideos.size();
                     VideoItem next = shownVideos.get(lastPlayedIndex);
@@ -376,6 +399,10 @@ public class MainActivity extends Activity {
         btnMiniClose.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                if (PlayerHolder.alive()) {
+                    PlayerHolder.release();
+                    stopService(new Intent(MainActivity.this, PlaybackService.class));
+                }
                 miniPlayer.animate().alpha(0f).setDuration(180).withEndAction(new Runnable() {
                     @Override
                     public void run() {
@@ -750,6 +777,116 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (adapter != null) adapter.notifyDataSetChanged();
+        miniResumed = true;
+        miniHandler.removeCallbacks(miniTick);
+        miniHandler.post(miniTick);
+    }
+
+    @Override
+    protected void onPause() {
+        miniResumed = false;
+        miniHandler.removeCallbacks(miniTick);
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        try { unregisterReceiver(miniReceiver); } catch (Throwable ignored) { }
+        super.onDestroy();
+    }
+
+    // ---------- Живой мини-плеер ----------
+    private boolean miniResumed = false;
+    private long miniShownUriHash = 0;
+    private final android.os.Handler miniHandler = new android.os.Handler();
+    private final Runnable miniTick = new Runnable() {
+        @Override public void run() {
+            syncMini();
+            if (miniResumed) miniHandler.postDelayed(this, 500);
+        }
+    };
+
+    private final android.content.BroadcastReceiver miniReceiver = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(android.content.Context c, Intent i) {
+            if (!PlayerHolder.alive() || PlayerHolder.activityOwns || i == null) return;
+            if (PlaybackService.ACTION_TOGGLE.equals(i.getAction())) {
+                toggleSharedPlayback();
+            } else if (PlaybackService.ACTION_STOP.equals(i.getAction())) {
+                try { PlayerHolder.mp.pause(); } catch (Throwable ignored) { }
+                stopService(new Intent(MainActivity.this, PlaybackService.class));
+                syncMini();
+            }
+        }
+    };
+
+    private void syncMini() {
+        if (!PlayerHolder.alive() || PlayerHolder.activityOwns) return;
+        ImageButton play = (ImageButton) findViewById(R.id.btnMiniPlay);
+        try {
+            if (miniPlayer.getVisibility() != View.VISIBLE) {
+                miniPlayer.setAlpha(0f);
+                miniPlayer.setTranslationY(48f);
+                miniPlayer.setVisibility(View.VISIBLE);
+                miniPlayer.animate().alpha(1f).translationY(0f).setDuration(280)
+                        .setInterpolator(new OvershootInterpolator(1.2f)).start();
+            }
+            long h = PlayerHolder.uri.hashCode();
+            if (h != miniShownUriHash) {
+                miniShownUriHash = h;
+                txtMiniTitle.setText(PlayerHolder.title != null ? PlayerHolder.title : "Видео");
+                try {
+                    loadMiniThumb(ContentUris.parseId(Uri.parse(PlayerHolder.uri)));
+                } catch (Throwable ignored) { }
+            }
+            boolean playing = PlayerHolder.mp.isPlaying();
+            play.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
+            long len = PlayerHolder.mp.getLength();
+            long t = PlayerHolder.mp.getTime();
+            float frac = (len > 0) ? Math.max(0f, Math.min(1f, t / (float) len)) : 0f;
+            View fill = findViewById(R.id.miniProgFill);
+            View rest = findViewById(R.id.miniProgRest);
+            ((LinearLayout.LayoutParams) fill.getLayoutParams()).weight = frac;
+            ((LinearLayout.LayoutParams) rest.getLayoutParams()).weight = 1f - frac;
+            fill.requestLayout();
+            if (PlayerHolder.ended && playing == false) {
+                stopService(new Intent(this, PlaybackService.class));
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private void toggleSharedPlayback() {
+        try {
+            if (PlayerHolder.mp.isPlaying()) {
+                PlayerHolder.mp.pause();
+                stopService(new Intent(this, PlaybackService.class));
+            } else {
+                if (PlayerHolder.ended) {
+                    PlayerHolder.mp.setTime(0);
+                    PlayerHolder.ended = false;
+                }
+                PlayerHolder.mp.play();
+                Intent si = new Intent(this, PlaybackService.class);
+                si.putExtra("title", PlayerHolder.title);
+                si.putExtra("playing", true);
+                try {
+                    if (Build.VERSION.SDK_INT >= 26) startForegroundService(si); else startService(si);
+                } catch (Throwable ignored) { }
+            }
+        } catch (Throwable ignored) { }
+        syncMini();
+    }
+
+    private void openSharedPlayer() {
+        Intent intent = new Intent(this, PlayerActivity.class);
+        intent.putExtra("video_uri", PlayerHolder.uri);
+        intent.putExtra("video_title", PlayerHolder.title);
+        if (PlayerHolder.plUris != null && PlayerHolder.plIndex >= 0) {
+            intent.putStringArrayListExtra("playlist_uris", PlayerHolder.plUris);
+            intent.putStringArrayListExtra("playlist_titles", PlayerHolder.plTitles);
+            intent.putExtra("playlist_index", PlayerHolder.plIndex);
+        }
+        startActivity(intent);
+        overridePendingTransition(R.anim.frost_enter, R.anim.frost_pop_exit);
     }
 
     /** LIFO-очередь: сначала грузятся самые свежие запросы, т.е. строки, видимые на экране сейчас. */
