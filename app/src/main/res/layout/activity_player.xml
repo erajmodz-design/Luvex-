@@ -528,6 +528,20 @@
             android:textSize="12sp"
             android:textStyle="bold" />
 
+        <TextView
+            android:id="@+id/btnCompare"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/bg_chip"
+            android:gravity="center"
+            android:paddingTop="7dp"
+            android:paddingBottom="7dp"
+            android:text="◐ Удерживайте — показать оригинал"
+            android:textColor="#C7C7CC"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
         <!-- Vertical 3-column Filters Grid -->
         <ScrollView
             android:id="@+id/filtersBox"

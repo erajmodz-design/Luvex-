@@ -78,6 +78,8 @@ public class PlayerActivity extends Activity {
     private int selectedHslCurve = 0;
     private final List<TextView> hslCurveChips = new ArrayList<TextView>();
     private float curveContrast = 1f;
+    private boolean compareHold = false;
+    private long spuDelayMs = 0, audioDelayMs = 0;
     private ScrollView filtersBox;
     private LinearLayout adjustItemsContainer, filtersContainer, curveChannelsRow;
     private TextView tabFilters, tabAdjust, txtAdjustName, txtAdjustVal;
@@ -800,6 +802,24 @@ public class PlayerActivity extends Activity {
             @Override public void onClick(View v) { hideAdjustPanelSmooth(); }
         });
 
+        findViewById(R.id.btnCompare).setOnTouchListener(new View.OnTouchListener() {
+            @Override public boolean onTouch(View v, MotionEvent e) {
+                int a = e.getActionMasked();
+                if (a == MotionEvent.ACTION_DOWN) {
+                    compareHold = true;
+                    v.setPressed(true);
+                    updateFilterOverlay();
+                    return true;
+                } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                    compareHold = false;
+                    v.setPressed(false);
+                    updateFilterOverlay();
+                    return true;
+                }
+                return true;
+            }
+        });
+
         findViewById(R.id.btnSaveProfile).setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 saveProfile();
@@ -1180,16 +1200,16 @@ public class PlayerActivity extends Activity {
         TextureView tv = findVideoTextureView(vlcVideoLayout);
         View target = (tv != null) ? tv : vlcVideoLayout;
 
-        boolean hasAny = (currentFilterPreset != 0)
+        boolean hasAny = !compareHold && ((currentFilterPreset != 0)
                 || Math.abs(hslHue) > 0.01f
                 || Math.abs(hslSat) > 0.01f
-                || Math.abs(hslLight) > 0.01f;
-        if (!hasAny) {
+                || Math.abs(hslLight) > 0.01f);
+        if (!hasAny && !compareHold) {
             for (float v : adjValues) {
                 if (Math.abs(v) > 0.01f) { hasAny = true; break; }
             }
         }
-        if (!hasAny) {
+        if (!hasAny && !compareHold) {
             for (float v : curveValues) {
                 if (Math.abs(v) > 0.01f) { hasAny = true; break; }
             }
@@ -1579,6 +1599,11 @@ public class PlayerActivity extends Activity {
         }
         box.addView(boostRow);
 
+        // Синхронизация
+        box.addView(panelHeader("СИНХРОНИЗАЦИЯ"));
+        box.addView(delayRow("Субтитры", true));
+        box.addView(delayRow("Звук", false));
+
         // Таймер сна
         box.addView(panelHeader("ТАЙМЕР СНА"));
         final String[] labels = {"Выкл", "15 минут", "30 минут", "45 минут", "60 минут", "До конца видео"};
@@ -1610,6 +1635,51 @@ public class PlayerActivity extends Activity {
     }
 
     private int sleepMinutesSel = 0;
+
+    private View delayRow(String name, final boolean subs) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(4), dp(4), dp(4), dp(4));
+        TextView label = new TextView(this);
+        label.setText(name);
+        label.setTextColor(0xFFFFFFFF);
+        label.setTextSize(14);
+        row.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final TextView val = new TextView(this);
+        val.setTextColor(0xFFE59A38);
+        val.setTextSize(13);
+        val.setGravity(Gravity.CENTER);
+        val.setMinWidth(dp(58));
+        final long cur = subs ? spuDelayMs : audioDelayMs;
+        val.setText((cur > 0 ? "+" : "") + String.format(java.util.Locale.US, "%.1f", cur / 1000f) + " с");
+        for (int k = 0; k < 2; k++) {
+            final int dir = k == 0 ? -1 : 1;
+            TextView b = new TextView(this);
+            b.setText(k == 0 ? "−" : "+");
+            b.setTextColor(0xFFFFFFFF);
+            b.setTextSize(18);
+            b.setGravity(Gravity.CENTER);
+            b.setBackgroundResource(R.drawable.bg_chip);
+            b.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (subs) {
+                        spuDelayMs += dir * 100;
+                        try { mediaPlayer.setSpuDelay(spuDelayMs * 1000L); } catch (Throwable ignored) { }
+                    } else {
+                        audioDelayMs += dir * 100;
+                        try { mediaPlayer.setAudioDelay(audioDelayMs * 1000L); } catch (Throwable ignored) { }
+                    }
+                    long c = subs ? spuDelayMs : audioDelayMs;
+                    val.setText((c > 0 ? "+" : "") + String.format(java.util.Locale.US, "%.1f", c / 1000f) + " с");
+                }
+            });
+            if (k == 1) row.addView(val);
+            row.addView(b, new LinearLayout.LayoutParams(dp(40), dp(34)));
+            if (k == 0) { /* val добавится перед "+" */ }
+        }
+        return row;
+    }
 
     private void showPlayerMenu() {
         String sleepState = sleepAtEnd ? "до конца видео" : (sleepActive ? "включён" : "выкл");
