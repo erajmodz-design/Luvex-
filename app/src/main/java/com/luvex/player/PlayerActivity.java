@@ -307,6 +307,7 @@ public class PlayerActivity extends Activity {
                 isLocked = true;
                 controlsOverlay.setVisibility(View.GONE);
                 adjustPanel.setVisibility(View.GONE);
+                vlcVideoLayout.setTranslationY(0f);
                 btnUnlock.setVisibility(View.VISIBLE);
                 showGestureText("Экран заблокирован");
             }
@@ -648,28 +649,62 @@ public class PlayerActivity extends Activity {
         }
     }
 
+    private boolean adjustAsSheet() {
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        return dm.heightPixels > dm.widthPixels;
+    }
+
     private void showAdjustPanelSmooth() {
         adjustPanel.animate().cancel();
+        float d = getResources().getDisplayMetrics().density;
+        boolean sheet = adjustAsSheet();
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) adjustPanel.getLayoutParams();
+        int screenH = getResources().getDisplayMetrics().heightPixels;
+        if (sheet) {
+            lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+            lp.height = Math.round(screenH * 0.42f);
+            lp.gravity = Gravity.BOTTOM;
+            lp.setMargins(Math.round(8 * d), 0, Math.round(8 * d), Math.round(8 * d));
+        } else {
+            lp.width = Math.round(290 * d);
+            lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+            lp.gravity = Gravity.END;
+            lp.setMargins(0, Math.round(12 * d), Math.round(12 * d), Math.round(12 * d));
+        }
+        adjustPanel.setLayoutParams(lp);
         switchAdjustTab(activePanelTab);
-        float w = 300f * getResources().getDisplayMetrics().density;
-        adjustPanel.setTranslationX(w);
-        adjustPanel.setAlpha(0f);
         adjustPanel.setVisibility(View.VISIBLE);
         adjustPanel.bringToFront();
         adjustPanel.requestLayout();
-        adjustPanel.animate().translationX(0f).alpha(1f).setDuration(260)
-                .setInterpolator(new DecelerateInterpolator(2.0f)).start();
+        adjustPanel.setAlpha(0f);
+        if (sheet) {
+            adjustPanel.setTranslationX(0f);
+            adjustPanel.setTranslationY(screenH * 0.42f);
+            adjustPanel.animate().translationY(0f).alpha(1f).setDuration(260)
+                    .setInterpolator(new DecelerateInterpolator(2.0f)).start();
+            vlcVideoLayout.animate().translationY(-screenH * 0.16f).setDuration(260).start();
+        } else {
+            adjustPanel.setTranslationY(0f);
+            adjustPanel.setTranslationX(300f * d);
+            adjustPanel.animate().translationX(0f).alpha(1f).setDuration(260)
+                    .setInterpolator(new DecelerateInterpolator(2.0f)).start();
+        }
     }
 
     private void hideAdjustPanelSmooth() {
         adjustPanel.animate().cancel();
-        float w = 300f * getResources().getDisplayMetrics().density;
-        adjustPanel.animate().translationX(w).alpha(0f).setDuration(200)
-                .setInterpolator(new DecelerateInterpolator(1.5f))
-                .withEndAction(new Runnable() {
+        vlcVideoLayout.animate().translationY(0f).setDuration(200).start();
+        boolean sheet = adjustPanel.getTranslationY() == 0f && adjustPanel.getLayoutParams().width == ViewGroup.LayoutParams.MATCH_PARENT;
+        android.view.ViewPropertyAnimator an = adjustPanel.animate().alpha(0f).setDuration(200)
+                .setInterpolator(new DecelerateInterpolator(1.5f));
+        if (sheet) an.translationY(adjustPanel.getHeight());
+        else an.translationX(300f * getResources().getDisplayMetrics().density);
+        an.withEndAction(new Runnable() {
                     @Override public void run() {
                         adjustPanel.setVisibility(View.GONE);
+                        vlcVideoLayout.setTranslationY(0f);
                         adjustPanel.setTranslationX(0f);
+                        adjustPanel.setTranslationY(0f);
                         adjustPanel.setAlpha(1f);
                     }
                 }).start();
@@ -1402,7 +1437,7 @@ public class PlayerActivity extends Activity {
         soundPanel.animate().cancel();
         handler.removeCallbacks(hideControls);
         controlsOverlay.setVisibility(View.GONE);
-        if (adjustPanel.getVisibility() == View.VISIBLE) adjustPanel.setVisibility(View.GONE);
+        if (adjustPanel.getVisibility() == View.VISIBLE) { adjustPanel.setVisibility(View.GONE); vlcVideoLayout.setTranslationY(0f); }
         soundPanel.setTranslationX(dp(300));
         soundPanel.setAlpha(0f);
         soundPanel.setVisibility(View.VISIBLE);
@@ -1703,6 +1738,7 @@ public class PlayerActivity extends Activity {
         if (isInPictureInPictureMode) {
             controlsOverlay.setVisibility(View.GONE);
             adjustPanel.setVisibility(View.GONE);
+            vlcVideoLayout.setTranslationY(0f);
             btnUnlock.setVisibility(View.GONE);
         } else {
             controlsOverlay.setVisibility(View.VISIBLE);
