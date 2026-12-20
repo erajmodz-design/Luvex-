@@ -265,8 +265,7 @@ public class PlayerActivity extends Activity {
 
         findViewById(R.id.btnAudioTrack).setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                showPlayerMenu();
-                resetHideTimer();
+                showSoundPanel();
             }
         });
 
@@ -277,6 +276,7 @@ public class PlayerActivity extends Activity {
                 } else {
                     handler.removeCallbacks(hideControls);
                     controlsOverlay.setVisibility(View.GONE);
+                    hideSoundPanel();
                     showAdjustPanelSmooth();
                 }
             }
@@ -417,6 +417,10 @@ public class PlayerActivity extends Activity {
             public boolean onSingleTapConfirmed(MotionEvent e) {
                 if (isLocked) {
                     btnUnlock.setVisibility(btnUnlock.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+                    return true;
+                }
+                if (soundPanelOpen()) {
+                    hideSoundPanel();
                     return true;
                 }
                 if (adjustPanel.getVisibility() == View.VISIBLE) {
@@ -618,6 +622,7 @@ public class PlayerActivity extends Activity {
                             if (speedIndex != 0) {
                                 mediaPlayer.setRate(speeds[speedIndex]);
                             }
+                            applySavedProfile();
                             if (boostPct != 100) {
                                 mediaPlayer.setVolume(boostPct);
                             }
@@ -748,6 +753,13 @@ public class PlayerActivity extends Activity {
 
         findViewById(R.id.btnCloseAdjust).setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { hideAdjustPanelSmooth(); }
+        });
+
+        findViewById(R.id.btnSaveProfile).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                saveProfile();
+                showGestureText("Сохранено для всех видео");
+            }
         });
 
         findViewById(R.id.btnResetAdjust).setOnClickListener(new View.OnClickListener() {
@@ -1261,6 +1273,276 @@ public class PlayerActivity extends Activity {
         handler.post(fadeRun);
     }
 
+    // ---------- Сохранённый профиль видео ----------
+    private static String csv(float[] a) {
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < a.length; i++) {
+            if (i > 0) b.append(',');
+            b.append(a[i]);
+        }
+        return b.toString();
+    }
+
+    private static void parseCsv(String s, float[] out) {
+        if (s == null || s.length() == 0) return;
+        String[] p = s.split(",");
+        for (int i = 0; i < out.length && i < p.length; i++) {
+            try { out[i] = Float.parseFloat(p[i]); } catch (Exception ignored) { }
+        }
+    }
+
+    private void saveProfile() {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putBoolean("profile_saved", true)
+                .putInt("profile_preset", currentFilterPreset)
+                .putString("profile_adj", csv(adjValues))
+                .putString("profile_curves", csv(curveValues))
+                .putString("profile_hsl", hslHue + "," + hslSat + "," + hslLight)
+                .putInt("profile_boost", boostPct)
+                .apply();
+    }
+
+    private void applySavedProfile() {
+        try {
+            SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+            if (!sp.getBoolean("profile_saved", false) || !sp.getBoolean("pref_profile_auto", true)) return;
+            parseCsv(sp.getString("profile_adj", null), adjValues);
+            parseCsv(sp.getString("profile_curves", null), curveValues);
+            float[] hsl = new float[3];
+            parseCsv(sp.getString("profile_hsl", null), hsl);
+            hslHue = hsl[0]; hslSat = hsl[1]; hslLight = hsl[2];
+            curveRGB = curveValues[0]; curveR = curveValues[1];
+            curveG = curveValues[2]; curveB = curveValues[3];
+            currentFilterPreset = sp.getInt("profile_preset", 0);
+            boostPct = sp.getInt("profile_boost", 100);
+            seekHslHue.setProgress(Math.round(hslHue * 100f) + 100);
+            seekHslSat.setProgress(Math.round(hslSat * 100f) + 100);
+            seekHslLight.setProgress(Math.round(hslLight * 100f) + 100);
+            if (curvesView != null) {
+                for (int i = 0; i < 4; i++) curvesView.setChannelValue(i, curveValues[i]);
+            }
+            seekCurveVal.setProgress(Math.round(curveValues[selectedCurveChannel] * 100f) + 100);
+            updateFilterOverlay();
+            updateAdjDots();
+            selectAdjItem(selectedAdj);
+            selectFilterCard(currentFilterPreset);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ---------- Боковая панель: аудио, субтитры, усиление, таймер сна ----------
+    private LinearLayout soundPanel;
+
+    private boolean soundPanelOpen() {
+        return soundPanel != null && soundPanel.getVisibility() == View.VISIBLE;
+    }
+
+    private void hideSoundPanel() {
+        if (soundPanel == null || soundPanel.getVisibility() != View.VISIBLE) return;
+        final LinearLayout p = soundPanel;
+        p.animate().cancel();
+        p.animate().translationX(300f * getResources().getDisplayMetrics().density).alpha(0f).setDuration(200)
+                .setInterpolator(new DecelerateInterpolator(1.5f))
+                .withEndAction(new Runnable() {
+                    @Override public void run() {
+                        p.setVisibility(View.GONE);
+                        p.setTranslationX(0f);
+                        p.setAlpha(1f);
+                    }
+                }).start();
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private TextView panelHeader(String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextColor(0xFF8E8E93);
+        t.setTextSize(12);
+        t.setTypeface(null, android.graphics.Typeface.BOLD);
+        t.setPadding(dp(4), dp(12), 0, dp(4));
+        return t;
+    }
+
+    private TextView panelRow(String text, boolean checked, View.OnClickListener l) {
+        TextView t = new TextView(this);
+        t.setText((checked ? "✓  " : "      ") + text);
+        t.setTextColor(checked ? 0xFFE59A38 : 0xFFFFFFFF);
+        t.setTextSize(14);
+        t.setSingleLine(true);
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        t.setPadding(dp(8), dp(10), dp(8), dp(10));
+        if (checked) t.setBackgroundResource(R.drawable.bg_chip_active);
+        t.setOnClickListener(l);
+        return t;
+    }
+
+    private void showSoundPanel() {
+        if (mediaPlayer == null || !isPrepared) {
+            Toast.makeText(this, "Видео ещё загружается", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ViewGroup root = (ViewGroup) adjustPanel.getParent();
+        if (soundPanel == null) {
+            soundPanel = new LinearLayout(this);
+            soundPanel.setOrientation(LinearLayout.VERTICAL);
+            soundPanel.setBackgroundResource(R.drawable.bg_ios_dock);
+            soundPanel.setClickable(true);
+            soundPanel.setFocusable(true);
+            soundPanel.setElevation(dp(14));
+            soundPanel.setPadding(dp(12), dp(12), dp(12), dp(12));
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(290), ViewGroup.LayoutParams.MATCH_PARENT);
+            lp.gravity = Gravity.END;
+            lp.setMargins(0, dp(12), dp(12), dp(12));
+            root.addView(soundPanel, lp);
+        }
+        fillSoundPanel();
+        soundPanel.animate().cancel();
+        handler.removeCallbacks(hideControls);
+        controlsOverlay.setVisibility(View.GONE);
+        if (adjustPanel.getVisibility() == View.VISIBLE) adjustPanel.setVisibility(View.GONE);
+        soundPanel.setTranslationX(dp(300));
+        soundPanel.setAlpha(0f);
+        soundPanel.setVisibility(View.VISIBLE);
+        soundPanel.bringToFront();
+        soundPanel.animate().translationX(0f).alpha(1f).setDuration(260)
+                .setInterpolator(new DecelerateInterpolator(2.0f)).start();
+    }
+
+    private void fillSoundPanel() {
+        soundPanel.removeAllViews();
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = new TextView(this);
+        title.setText("Звук и субтитры");
+        title.setTextColor(0xFFE59A38);
+        title.setTextSize(14);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        head.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView close = new TextView(this);
+        close.setText("✓");
+        close.setGravity(Gravity.CENTER);
+        close.setTextColor(0xFFFFFFFF);
+        close.setTextSize(15);
+        close.setTypeface(null, android.graphics.Typeface.BOLD);
+        close.setBackgroundResource(R.drawable.bg_adj_circle);
+        close.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { hideSoundPanel(); }
+        });
+        head.addView(close, new LinearLayout.LayoutParams(dp(28), dp(28)));
+        soundPanel.addView(head);
+
+        ScrollView sv = new ScrollView(this);
+        sv.setVerticalScrollBarEnabled(false);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        sv.addView(box);
+        soundPanel.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        try {
+            // Аудио
+            box.addView(panelHeader("АУДИО"));
+            MediaPlayer.TrackDescription[] aTracks = mediaPlayer.getAudioTracks();
+            int curA = mediaPlayer.getAudioTrack();
+            boolean anyA = false;
+            if (aTracks != null) {
+                int n = 0;
+                for (final MediaPlayer.TrackDescription t : aTracks) {
+                    if (t.id == -1) continue;
+                    n++;
+                    anyA = true;
+                    box.addView(panelRow(t.name != null ? t.name : ("Дорожка " + n), t.id == curA, new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            try { mediaPlayer.setAudioTrack(t.id); } catch (Throwable ignored) { }
+                            fillSoundPanel();
+                        }
+                    }));
+                }
+            }
+            if (!anyA) box.addView(panelRow("Нет дорожек", false, null));
+
+            // Субтитры
+            box.addView(panelHeader("СУБТИТРЫ"));
+            MediaPlayer.TrackDescription[] sTracks = mediaPlayer.getSpuTracks();
+            int curS = mediaPlayer.getSpuTrack();
+            if (sTracks != null && sTracks.length > 0) {
+                for (final MediaPlayer.TrackDescription t : sTracks) {
+                    String name = t.id == -1 ? "Выкл" : (t.name != null ? t.name : "Дорожка");
+                    box.addView(panelRow(name, t.id == curS, new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            try { mediaPlayer.setSpuTrack(t.id); } catch (Throwable ignored) { }
+                            fillSoundPanel();
+                        }
+                    }));
+                }
+            } else {
+                box.addView(panelRow("Нет субтитров", false, null));
+            }
+        } catch (Throwable e) {
+            box.addView(panelRow("Не удалось получить дорожки", false, null));
+        }
+
+        // Усиление
+        box.addView(panelHeader("УСИЛЕНИЕ ЗВУКА"));
+        LinearLayout boostRow = new LinearLayout(this);
+        boostRow.setOrientation(LinearLayout.HORIZONTAL);
+        final int[] vals = {100, 125, 150, 175, 200};
+        for (final int val : vals) {
+            TextView c = new TextView(this);
+            c.setText(val + "%");
+            c.setGravity(Gravity.CENTER);
+            c.setTextSize(12);
+            c.setTextColor(val == boostPct ? 0xFFE59A38 : 0xFFC7C7CC);
+            c.setBackgroundResource(val == boostPct ? R.drawable.bg_chip_active : R.drawable.bg_chip);
+            c.setPadding(0, dp(8), 0, dp(8));
+            c.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    boostPct = val;
+                    try { mediaPlayer.setVolume(boostPct); } catch (Throwable ignored) { }
+                    fillSoundPanel();
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.setMargins(dp(2), 0, dp(2), 0);
+            boostRow.addView(c, lp);
+        }
+        box.addView(boostRow);
+
+        // Таймер сна
+        box.addView(panelHeader("ТАЙМЕР СНА"));
+        final String[] labels = {"Выкл", "15 минут", "30 минут", "45 минут", "60 минут", "До конца видео"};
+        final int[] mins = {0, 15, 30, 45, 60, -1};
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            boolean checked = (i == 0 && !sleepActive && !sleepAtEnd) || (i == 5 && sleepAtEnd)
+                    || (i > 0 && i < 5 && sleepActive && sleepMinutesSel == mins[i]);
+            box.addView(panelRow(labels[i], checked, new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    handler.removeCallbacks(sleepRun);
+                    handler.removeCallbacks(fadeRun);
+                    try { mediaPlayer.setVolume(boostPct); } catch (Throwable ignored) { }
+                    sleepAtEnd = false;
+                    sleepActive = false;
+                    sleepMinutesSel = 0;
+                    if (mins[idx] > 0) {
+                        sleepActive = true;
+                        sleepMinutesSel = mins[idx];
+                        handler.postDelayed(sleepRun, mins[idx] * 60000L);
+                    } else if (mins[idx] < 0) {
+                        sleepAtEnd = true;
+                    }
+                    showGestureText(idx == 0 ? "Таймер сна выключен" : "Таймер сна: " + labels[idx]);
+                    fillSoundPanel();
+                }
+            }));
+        }
+    }
+
+    private int sleepMinutesSel = 0;
+
     private void showPlayerMenu() {
         String sleepState = sleepAtEnd ? "до конца видео" : (sleepActive ? "включён" : "выкл");
         final String[] items = {
@@ -1339,6 +1621,10 @@ public class PlayerActivity extends Activity {
     /** За 15 секунд до конца показываем кнопку следующего видео (если оно есть в списке). */
     private void updateNextButton(int pos, int dur) {
         if (btnNextEpisode == null) return;
+        if (!getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("pref_next_button", true)) {
+            if (btnNextEpisode.getVisibility() != View.GONE) btnNextEpisode.setVisibility(View.GONE);
+            return;
+        }
         boolean hasNext = playlistUris != null && playlistIndex >= 0 && playlistIndex < playlistUris.size() - 1;
         int left = dur - pos;
         boolean show = hasNext && !isLocked && dur > 0 && left > 0 && left <= 15000;
@@ -1503,6 +1789,10 @@ public class PlayerActivity extends Activity {
     @Override
     public void onBackPressed() {
         if (isLocked) return;
+        if (soundPanelOpen()) {
+            hideSoundPanel();
+            return;
+        }
         if (adjustPanel.getVisibility() == View.VISIBLE) {
             hideAdjustPanelSmooth();
             return;

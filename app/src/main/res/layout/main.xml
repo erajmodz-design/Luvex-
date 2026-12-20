@@ -411,6 +411,153 @@
                         </LinearLayout>
                     </LinearLayout>
 
+                    <!-- Section: ВИДЕО -->
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginLeft="10dp"
+                        android:layout_marginTop="18dp"
+                        android:layout_marginBottom="8dp"
+                        android:fontFamily="sans-serif-medium"
+                        android:letterSpacing="0.06"
+                        android:text="ВИДЕО"
+                        android:textColor="#8E8E93"
+                        android:textSize="12sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_ios_card"
+                        android:orientation="vertical"
+                        android:paddingLeft="14dp"
+                        android:paddingTop="6dp"
+                        android:paddingRight="14dp"
+                        android:paddingBottom="6dp">
+
+                        <LinearLayout
+                            android:id="@+id/rowProfileAuto"
+                            android:layout_width="match_parent"
+                            android:layout_height="48dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <ImageView
+                                android:layout_width="30dp"
+                                android:layout_height="30dp"
+                                android:background="@drawable/bg_ios_icon_amber"
+                                android:padding="6dp"
+                                android:src="@drawable/ic_sliders" />
+
+                            <TextView
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginLeft="12dp"
+                                android:layout_weight="1"
+                                android:text="Мои настройки для всех видео"
+                                android:textColor="#FFFFFF"
+                                android:textSize="15sp" />
+
+                            <FrameLayout
+                                android:id="@+id/swProfileAutoTrack"
+                                android:layout_width="46dp"
+                                android:layout_height="26dp"
+                                android:background="@drawable/bg_switch_on"
+                                android:padding="2dp">
+
+                                <View
+                                    android:id="@+id/swProfileAutoThumb"
+                                    android:layout_width="22dp"
+                                    android:layout_height="22dp"
+                                    android:layout_gravity="end|center_vertical"
+                                    android:background="@drawable/bg_switch_thumb" />
+                            </FrameLayout>
+                        </LinearLayout>
+
+                        <View
+                            android:layout_width="match_parent"
+                            android:layout_height="1dp"
+                            android:layout_marginLeft="42dp"
+                            android:background="#1AFFFFFF" />
+
+                        <LinearLayout
+                            android:id="@+id/rowNextBtn"
+                            android:layout_width="match_parent"
+                            android:layout_height="48dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <ImageView
+                                android:layout_width="30dp"
+                                android:layout_height="30dp"
+                                android:background="@drawable/bg_ios_icon_amber"
+                                android:padding="6dp"
+                                android:src="@drawable/ic_next" />
+
+                            <TextView
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginLeft="12dp"
+                                android:layout_weight="1"
+                                android:text="Кнопка «Следующее видео»"
+                                android:textColor="#FFFFFF"
+                                android:textSize="15sp" />
+
+                            <FrameLayout
+                                android:id="@+id/swNextBtnTrack"
+                                android:layout_width="46dp"
+                                android:layout_height="26dp"
+                                android:background="@drawable/bg_switch_on"
+                                android:padding="2dp">
+
+                                <View
+                                    android:id="@+id/swNextBtnThumb"
+                                    android:layout_width="22dp"
+                                    android:layout_height="22dp"
+                                    android:layout_gravity="end|center_vertical"
+                                    android:background="@drawable/bg_switch_thumb" />
+                            </FrameLayout>
+                        </LinearLayout>
+
+                        <View
+                            android:layout_width="match_parent"
+                            android:layout_height="1dp"
+                            android:layout_marginLeft="42dp"
+                            android:background="#1AFFFFFF" />
+
+                        <LinearLayout
+                            android:id="@+id/rowProfileReset"
+                            android:layout_width="match_parent"
+                            android:layout_height="48dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <ImageView
+                                android:layout_width="30dp"
+                                android:layout_height="30dp"
+                                android:background="@drawable/bg_ios_icon_amber"
+                                android:padding="6dp"
+                                android:src="@drawable/ic_sliders" />
+
+                            <TextView
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginLeft="12dp"
+                                android:layout_weight="1"
+                                android:text="Сбросить сохранённые настройки"
+                                android:textColor="#FFFFFF"
+                                android:textSize="15sp" />
+
+                            <TextView
+                                android:id="@+id/txtProfileState"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="нет"
+                                android:textColor="#8E8E93"
+                                android:textSize="14sp" />
+                        </LinearLayout>
+
+                    </LinearLayout>
+
                     <!-- Section 2: ВОСПРОИЗВЕДЕНИЕ -->
                     <TextView
                         android:layout_width="wrap_content"

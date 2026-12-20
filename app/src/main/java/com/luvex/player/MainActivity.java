@@ -91,6 +91,8 @@ public class MainActivity extends Activity {
     private TextView txtAspectVal, txtAutoRotateVal, txtSeekStepVal, txtDefaultSpeedVal;
     private FrameLayout swPipTrack, swResumeTrack, swGesturesTrack;
     private View swPipThumb, swResumeThumb, swGesturesThumb;
+    private FrameLayout swProfileAutoTrack, swNextBtnTrack;
+    private View swProfileAutoThumb, swNextBtnThumb;
 
     private final List<VideoItem> allVideos = new ArrayList<VideoItem>();
     private final List<VideoItem> shownVideos = new ArrayList<VideoItem>();
@@ -208,6 +210,10 @@ public class MainActivity extends Activity {
 
         swPipTrack = (FrameLayout) findViewById(R.id.swPipTrack);
         swPipThumb = findViewById(R.id.swPipThumb);
+        swProfileAutoTrack = (FrameLayout) findViewById(R.id.swProfileAutoTrack);
+        swProfileAutoThumb = findViewById(R.id.swProfileAutoThumb);
+        swNextBtnTrack = (FrameLayout) findViewById(R.id.swNextBtnTrack);
+        swNextBtnThumb = findViewById(R.id.swNextBtnThumb);
         swResumeTrack = (FrameLayout) findViewById(R.id.swResumeTrack);
         swResumeThumb = findViewById(R.id.swResumeThumb);
         swGesturesTrack = (FrameLayout) findViewById(R.id.swGesturesTrack);
@@ -448,6 +454,28 @@ public class MainActivity extends Activity {
             }
         });
 
+        findViewById(R.id.rowProfileAuto).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+                sp.edit().putBoolean("pref_profile_auto", !sp.getBoolean("pref_profile_auto", true)).apply();
+                updateSettingsLabels();
+            }
+        });
+        findViewById(R.id.rowNextBtn).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+                sp.edit().putBoolean("pref_next_button", !sp.getBoolean("pref_next_button", true)).apply();
+                updateSettingsLabels();
+            }
+        });
+        findViewById(R.id.rowProfileReset).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("profile_saved", false).apply();
+                updateSettingsLabels();
+                Toast.makeText(MainActivity.this, "Сохранённые настройки сброшены", Toast.LENGTH_SHORT).show();
+            }
+        });
+
         findViewById(R.id.rowPip).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -607,6 +635,9 @@ public class MainActivity extends Activity {
         txtDefaultSpeedVal.setText(SPEEDS[speedIdx % SPEEDS.length] + "x ›");
 
         setSwitchState(swPipTrack, swPipThumb, sp.getBoolean("pref_pip", true));
+        setSwitchState(swProfileAutoTrack, swProfileAutoThumb, sp.getBoolean("pref_profile_auto", true));
+        setSwitchState(swNextBtnTrack, swNextBtnThumb, sp.getBoolean("pref_next_button", true));
+        ((TextView) findViewById(R.id.txtProfileState)).setText(sp.getBoolean("profile_saved", false) ? "есть" : "нет");
         setSwitchState(swResumeTrack, swResumeThumb, sp.getBoolean("pref_remember_pos", true));
         setSwitchState(swGesturesTrack, swGesturesThumb, sp.getBoolean("pref_gestures", true));
     }
