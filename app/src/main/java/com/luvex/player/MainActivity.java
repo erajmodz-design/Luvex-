@@ -635,12 +635,13 @@ public class MainActivity extends Activity {
         moveTabPill(tab, true);
 
         if (tab == TAB_HOME) txtHeaderTitle.setText("Luvex");
-        // на главной рядом с названием - логотип, на остальных вкладках - акцентная точка
-        findViewById(R.id.headerLogo).setVisibility(tab == TAB_HOME ? View.VISIBLE : View.GONE);
-        findViewById(R.id.headerDot).setVisibility(tab == TAB_HOME ? View.GONE : View.VISIBLE);
         else if (tab == TAB_FOLDERS) txtHeaderTitle.setText("Папки");
         else if (tab == TAB_FAVORITES) txtHeaderTitle.setText("Избранные");
         else txtHeaderTitle.setText("Настройки");
+
+        // на главной рядом с названием - логотип, на остальных вкладках - акцентная точка
+        findViewById(R.id.headerLogo).setVisibility(tab == TAB_HOME ? View.VISIBLE : View.GONE);
+        findViewById(R.id.headerDot).setVisibility(tab == TAB_HOME ? View.GONE : View.VISIBLE);
 
         int dir = (tab > prevTab) ? 1 : (tab < prevTab ? -1 : 0);
         refreshTabContent(dir);
