@@ -249,6 +249,10 @@ public class PlayerActivity extends Activity {
         SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
         seekStepSec = sp.getInt("pref_seek_step", 10);
         rememberPos = sp.getBoolean("pref_remember_pos", true);
+        if (getIntent().getBooleanExtra("private", false)) {
+            rememberPos = false;
+            keepSharedOnExit = false;
+        }
         gesturesEnabled = sp.getBoolean("pref_gestures", true);
         pipEnabled = sp.getBoolean("pref_pip", true);
         aspectMode = sp.getInt("pref_aspect", 0);

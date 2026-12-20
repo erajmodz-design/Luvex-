@@ -505,6 +505,9 @@ public class MainActivity extends Activity {
                 updateSettingsLabels();
             }
         });
+        findViewById(R.id.rowVault).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { openVault(); }
+        });
         findViewById(R.id.rowProfileReset).setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("profile_saved", false).apply();
@@ -1212,7 +1215,15 @@ public class MainActivity extends Activity {
         return sb.toString();
     }
 
-    private void applyLoaded(List<VideoItem> list) {
+    private List<VideoItem> rawVideos = new ArrayList<VideoItem>();
+
+    private void applyLoaded(List<VideoItem> fullList) {
+        rawVideos = fullList;
+        Set<String> hidden = vaultSet();
+        List<VideoItem> list = new ArrayList<VideoItem>();
+        for (int i = 0; i < fullList.size(); i++) {
+            if (!hidden.contains(fullList.get(i).uri.toString())) list.add(fullList.get(i));
+        }
         allVideos.clear();
         allVideos.addAll(list);
         folderItems.clear();
@@ -1236,7 +1247,7 @@ public class MainActivity extends Activity {
                 return a.name.compareToIgnoreCase(b.name);
             }
         });
-        shownSignature = signature(list);
+        shownSignature = signature(fullList);
         refreshTabContent(0);
     }
 
@@ -1416,6 +1427,9 @@ public class MainActivity extends Activity {
         labels.add("ℹ Свойства файла");
         actions.add(5);
 
+        labels.add("🔒 Скрыть в закрытую папку");
+        actions.add(7);
+
         labels.add("✕ Удалить видео");
         actions.add(6);
 
@@ -1448,12 +1462,183 @@ public class MainActivity extends Activity {
                                             + "\nПуть: " + item.path)
                                     .setPositiveButton("Ок", null)
                                     .show();
+                        } else if (act == 7) {
+                            hideInVault(item);
                         } else if (act == 6) {
                             promptDelete(item);
                         }
                     }
                 })
                 .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    // ---------- Закрытая папка (PIN) ----------
+    private Set<String> vaultSet() {
+        return new HashSet<String>(getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getStringSet("vault_hidden", new HashSet<String>()));
+    }
+
+    private static String sha(String salt, String pin) {
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] b = md.digest((salt + ":" + pin).getBytes("UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            for (byte x : b) sb.append(String.format("%02x", x));
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private boolean hasPin() {
+        return getSharedPreferences(PREFS, MODE_PRIVATE).getString("vault_hash", null) != null;
+    }
+
+    private void savePin(String pin) {
+        String salt = Long.toHexString(System.nanoTime()) + Long.toHexString(new java.util.Random().nextLong());
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putString("vault_salt", salt).putString("vault_hash", sha(salt, pin)).apply();
+    }
+
+    private boolean checkPin(String pin) {
+        SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+        String salt = sp.getString("vault_salt", "");
+        return sha(salt, pin).equals(sp.getString("vault_hash", "x"));
+    }
+
+    private interface PinCallback { void onPin(String pin); }
+
+    private void askPin(String title, String msg, final PinCallback cb) {
+        final android.widget.EditText et = new android.widget.EditText(this);
+        et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        et.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(8)});
+        et.setHint("4–8 цифр");
+        et.setTextColor(0xFFFFFFFF);
+        et.setHintTextColor(0xFF8E8E93);
+        et.setGravity(android.view.Gravity.CENTER);
+        et.setTextSize(22);
+        et.setBackgroundColor(0x22FFFFFF);
+        et.setPadding(24, 24, 24, 24);
+        FrameLayout box = new FrameLayout(this);
+        int m = Math.round(20 * getResources().getDisplayMetrics().density);
+        box.setPadding(m, 0, m, 0);
+        box.addView(et);
+        new UiDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(msg)
+                .setView(box)
+                .setPositiveButton("Ок", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        cb.onPin(et.getText().toString());
+                    }
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private void createPin(final Runnable then) {
+        askPin("Создайте PIN", "Он нужен для входа в закрытую папку. Не забудьте его: восстановить нельзя.", new PinCallback() {
+            @Override public void onPin(final String p1) {
+                if (p1.length() < 4) {
+                    Toast.makeText(MainActivity.this, "PIN должен быть от 4 цифр", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                askPin("Повторите PIN", "", new PinCallback() {
+                    @Override public void onPin(String p2) {
+                        if (!p1.equals(p2)) {
+                            Toast.makeText(MainActivity.this, "PIN не совпал", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        savePin(p1);
+                        if (then != null) then.run();
+                    }
+                });
+            }
+        });
+    }
+
+    private void withPin(final Runnable then) {
+        if (!hasPin()) {
+            createPin(then);
+            return;
+        }
+        askPin("Закрытая папка", "Введите PIN", new PinCallback() {
+            @Override public void onPin(String p) {
+                if (checkPin(p)) then.run();
+                else Toast.makeText(MainActivity.this, "Неверный PIN", Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    private void hideInVault(final VideoItem item) {
+        withPin(new Runnable() {
+            @Override public void run() {
+                Set<String> set = vaultSet();
+                set.add(item.uri.toString());
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putStringSet("vault_hidden", set).apply();
+                cleanupDeletedItem(item.uri.toString());
+                applyLoaded(rawVideos);
+                Toast.makeText(MainActivity.this, "Скрыто. Найти: Настройки → Закрытая папка", Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    private void openVault() {
+        withPin(new Runnable() {
+            @Override public void run() { showVaultList(); }
+        });
+    }
+
+    private void showVaultList() {
+        Set<String> hidden = vaultSet();
+        final List<VideoItem> items = new ArrayList<VideoItem>();
+        for (int i = 0; i < rawVideos.size(); i++) {
+            if (hidden.contains(rawVideos.get(i).uri.toString())) items.add(rawVideos.get(i));
+        }
+        UiDialog.Builder b = new UiDialog.Builder(this).setTitle("Закрытая папка");
+        if (items.isEmpty()) {
+            b.setMessage("Здесь пока пусто. Скрыть видео можно через долгое нажатие на него в списке.");
+        } else {
+            String[] names = new String[items.size()];
+            for (int i = 0; i < names.length; i++) names[i] = items.get(i).title;
+            b.setItems(names, new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int which) {
+                    showVaultItem(items.get(which));
+                }
+            });
+        }
+        b.setNeutralButton("Сменить PIN", new DialogInterface.OnClickListener() {
+            @Override public void onClick(DialogInterface d, int w) { createPin(null); }
+        });
+        b.setPositiveButton("Закрыть", null);
+        b.show();
+    }
+
+    private void showVaultItem(final VideoItem item) {
+        new UiDialog.Builder(this)
+                .setTitle(item.title)
+                .setItems(new String[]{"▶ Воспроизвести", "↩ Вернуть из закрытой папки"}, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        if (which == 0) {
+                            Intent intent = new Intent(MainActivity.this, PlayerActivity.class);
+                            intent.putExtra("video_uri", item.uri.toString());
+                            intent.putExtra("video_title", item.title);
+                            intent.putExtra("private", true);
+                            startActivity(intent);
+                            overridePendingTransition(R.anim.frost_enter, R.anim.frost_pop_exit);
+                        } else {
+                            Set<String> set = vaultSet();
+                            set.remove(item.uri.toString());
+                            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putStringSet("vault_hidden", set).apply();
+                            applyLoaded(rawVideos);
+                            Toast.makeText(MainActivity.this, "Видео возвращено в список", Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                })
+                .setNegativeButton("Назад", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { showVaultList(); }
+                })
                 .show();
     }
 
