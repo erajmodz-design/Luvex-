@@ -85,15 +85,24 @@
 
                 <EditText
                     android:id="@+id/editSearch"
-                    android:layout_width="match_parent"
+                    android:layout_width="0dp"
                     android:layout_height="match_parent"
                     android:layout_marginLeft="8dp"
+                    android:layout_weight="1"
                     android:background="@android:color/transparent"
                     android:hint="Поиск видео..."
                     android:singleLine="true"
                     android:textColor="#FFFFFF"
                     android:textColorHint="#8E8E93"
                     android:textSize="14sp" />
+
+                <ImageView
+                    android:id="@+id/chipRefresh"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:layout_gravity="center_vertical"
+                    android:padding="8dp"
+                    android:src="@drawable/ic_refresh" />
             </LinearLayout>
 
             <HorizontalScrollView
@@ -151,18 +160,6 @@
                         android:textColor="#C7C7CC"
                         android:textSize="13sp" />
 
-                    <TextView
-                        android:id="@+id/chipRefresh"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:background="@drawable/bg_chip"
-                        android:paddingLeft="16dp"
-                        android:paddingTop="6dp"
-                        android:paddingRight="16dp"
-                        android:paddingBottom="6dp"
-                        android:text="Обновить"
-                        android:textColor="#C7C7CC"
-                        android:textSize="13sp" />
                 </LinearLayout>
             </HorizontalScrollView>
         </LinearLayout>

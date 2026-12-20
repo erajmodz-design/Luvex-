@@ -159,7 +159,7 @@ public class MainActivity extends Activity {
         chipQuality = (TextView) findViewById(R.id.chipQuality);
         chipNew = (TextView) findViewById(R.id.chipNew);
         chipSort = (TextView) findViewById(R.id.chipSort);
-        TextView chipRefresh = (TextView) findViewById(R.id.chipRefresh);
+        final View chipRefresh = findViewById(R.id.chipRefresh);
 
         miniPlayer = (LinearLayout) findViewById(R.id.miniPlayer);
         imgMiniThumb = (ImageView) findViewById(R.id.imgMiniThumb);
@@ -300,21 +300,17 @@ public class MainActivity extends Activity {
                 final String[] labels = {"Все разрешения", "4K (2160p)", "Full HD (1080p)", "HD (720p)", "SD (480p)"};
                 int cur = 0;
                 for (int i = 0; i < vals.length; i++) if (vals[i] == qualityFilter) cur = i;
-                new UiDialog.Builder(MainActivity.this)
-                        .setTitle("Разрешение")
-                        .setSingleChoiceItems(labels, cur, new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface d, int which) {
-                                qualityFilter = vals[which];
-                                if (qualityFilter == 0) chipQuality.setText("Все ▾");
-                                else if (qualityFilter == 2160) chipQuality.setText("4K ▾");
-                                else if (qualityFilter == 720) chipQuality.setText("HD ▾");
-                                else chipQuality.setText(qualityFilter + "p ▾");
-                                applyFilter();
-                                d.dismiss();
-                            }
-                        })
-                        .show();
+                UiPopup.show(v, "Разрешение", labels, cur, false, new UiPopup.OnPick() {
+                    @Override
+                    public void onPick(int which) {
+                        qualityFilter = vals[which];
+                        if (qualityFilter == 0) chipQuality.setText("Все ▾");
+                        else if (qualityFilter == 2160) chipQuality.setText("4K ▾");
+                        else if (qualityFilter == 720) chipQuality.setText("HD ▾");
+                        else chipQuality.setText(qualityFilter + "p ▾");
+                        applyFilter();
+                    }
+                });
             }
         });
 
@@ -339,7 +335,13 @@ public class MainActivity extends Activity {
         });
 
         chipRefresh.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { checkPermissionAndLoad(); }
+            @Override public void onClick(View v) {
+                v.animate().cancel();
+                v.setRotation(0f);
+                v.animate().rotation(360f).setDuration(600)
+                        .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+                checkPermissionAndLoad();
+            }
         });
 
         btnMiniPlay.setOnClickListener(new View.OnClickListener() {
@@ -417,20 +419,32 @@ public class MainActivity extends Activity {
         findViewById(R.id.rowAspect).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
-                int cur = sp.getInt("pref_aspect", 0);
-                sp.edit().putInt("pref_aspect", (cur + 1) % 4).apply();
-                updateSettingsLabels();
+                final SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+                String[] names = {"Оригинал", "Во весь экран", "16:9", "21:9"};
+                UiPopup.show(txtAspectVal, "Соотношение сторон", names, sp.getInt("pref_aspect", 0) % 4, false,
+                        new UiPopup.OnPick() {
+                            @Override
+                            public void onPick(int i) {
+                                sp.edit().putInt("pref_aspect", i).apply();
+                                updateSettingsLabels();
+                            }
+                        });
             }
         });
 
         findViewById(R.id.rowAutoRotate).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
-                int cur = sp.getInt("pref_autorotate", 0);
-                sp.edit().putInt("pref_autorotate", (cur + 1) % 3).apply();
-                updateSettingsLabels();
+                final SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+                String[] names = {"По датчику", "Горизонтально", "Как сейчас"};
+                UiPopup.show(txtAutoRotateVal, "Автоповорот в плеере", names, sp.getInt("pref_autorotate", 0) % 3, false,
+                        new UiPopup.OnPick() {
+                            @Override
+                            public void onPick(int i) {
+                                sp.edit().putInt("pref_autorotate", i).apply();
+                                updateSettingsLabels();
+                            }
+                        });
             }
         });
 
@@ -447,21 +461,43 @@ public class MainActivity extends Activity {
         findViewById(R.id.rowSeekStep).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
-                int cur = sp.getInt("pref_seek_step", 10);
-                int next = (cur == 5) ? 10 : (cur == 10 ? 15 : 5);
-                sp.edit().putInt("pref_seek_step", next).apply();
-                updateSettingsLabels();
+                final SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+                final int[] steps = {5, 10, 15, 20, 30};
+                String[] names = new String[steps.length];
+                int cur = 1, saved = sp.getInt("pref_seek_step", 10);
+                for (int i = 0; i < steps.length; i++) {
+                    names[i] = steps[i] + " сек";
+                    if (steps[i] == saved) cur = i;
+                }
+                UiPopup.show(txtSeekStepVal, "Шаг перемотки", names, cur, false, new UiPopup.OnPick() {
+                    @Override
+                    public void onPick(int i) {
+                        sp.edit().putInt("pref_seek_step", steps[i]).apply();
+                        updateSettingsLabels();
+                    }
+                });
             }
         });
 
         findViewById(R.id.rowDefaultSpeed).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
-                int cur = sp.getInt("pref_speed_idx", 0);
-                sp.edit().putInt("pref_speed_idx", (cur + 1) % 5).apply();
-                updateSettingsLabels();
+                final SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+                // показываем по возрастанию скорости, в настройках хранится индекс из SPEEDS
+                final Integer[] order = speedOrder();
+                String[] names = new String[order.length];
+                int cur = 0, saved = sp.getInt("pref_speed_idx", 0) % SPEEDS.length;
+                for (int i = 0; i < order.length; i++) {
+                    names[i] = SPEEDS[order[i]] + "x";
+                    if (order[i] == saved) cur = i;
+                }
+                UiPopup.show(txtDefaultSpeedVal, "Скорость по умолчанию", names, cur, false, new UiPopup.OnPick() {
+                    @Override
+                    public void onPick(int i) {
+                        sp.edit().putInt("pref_speed_idx", order[i]).apply();
+                        updateSettingsLabels();
+                    }
+                });
             }
         });
 
@@ -538,6 +574,21 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** Список скоростей: порядок индексов совпадает с PlayerActivity (старые настройки остаются рабочими). */
+    static final float[] SPEEDS = {1.0f, 1.25f, 1.5f, 2.0f, 0.75f, 0.5f, 1.75f, 2.5f};
+
+    static Integer[] speedOrder() {
+        Integer[] order = new Integer[SPEEDS.length];
+        for (int i = 0; i < order.length; i++) order[i] = i;
+        java.util.Arrays.sort(order, new Comparator<Integer>() {
+            @Override
+            public int compare(Integer a, Integer b) {
+                return Float.compare(SPEEDS[a], SPEEDS[b]);
+            }
+        });
+        return order;
+    }
+
     private void updateSettingsLabels() {
         SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
 
@@ -553,8 +604,7 @@ public class MainActivity extends Activity {
         txtSeekStepVal.setText(step + " сек ›");
 
         int speedIdx = sp.getInt("pref_speed_idx", 0);
-        String[] speedNames = {"1.0x ›", "1.25x ›", "1.5x ›", "2.0x ›", "0.75x ›"};
-        txtDefaultSpeedVal.setText(speedNames[speedIdx % speedNames.length]);
+        txtDefaultSpeedVal.setText(SPEEDS[speedIdx % SPEEDS.length] + "x ›");
 
         setSwitchState(swPipTrack, swPipThumb, sp.getBoolean("pref_pip", true));
         setSwitchState(swResumeTrack, swResumeThumb, sp.getBoolean("pref_remember_pos", true));

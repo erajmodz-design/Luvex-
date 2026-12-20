@@ -93,7 +93,7 @@ public class PlayerActivity extends Activity {
     private int aspectMode = 0;
 
     private float zoomScale = 1.0f;
-    private final float[] speeds = {1.0f, 1.25f, 1.5f, 2.0f, 0.75f};
+    private final float[] speeds = MainActivity.SPEEDS;
     private int speedIndex = 0;
 
     private AudioManager audioManager;
@@ -324,14 +324,26 @@ public class PlayerActivity extends Activity {
 
         btnSpeed.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                speedIndex = (speedIndex + 1) % speeds.length;
-                float spd = speeds[speedIndex];
-                btnSpeed.setText(spd + "x");
-                if (mediaPlayer != null && isPrepared) {
-                    try {
-                        mediaPlayer.setRate(spd);
-                    } catch (Exception ignored) {}
+                final Integer[] order = MainActivity.speedOrder();
+                String[] names = new String[order.length];
+                int cur = 0;
+                for (int i = 0; i < order.length; i++) {
+                    names[i] = speeds[order[i]] + "x";
+                    if (order[i] == speedIndex) cur = i;
                 }
+                UiPopup.show(btnSpeed, "Скорость", names, cur, true, new UiPopup.OnPick() {
+                    @Override public void onPick(int i) {
+                        speedIndex = order[i];
+                        float spd = speeds[speedIndex];
+                        btnSpeed.setText(spd + "x");
+                        if (mediaPlayer != null && isPrepared) {
+                            try {
+                                mediaPlayer.setRate(spd);
+                            } catch (Exception ignored) {}
+                        }
+                        showGestureText("Скорость " + spd + "x");
+                    }
+                });
                 resetHideTimer();
             }
         });
@@ -1449,9 +1461,27 @@ public class PlayerActivity extends Activity {
                     mediaPlayer.play();
                     isPlayingState = true;
                     btnPlayPause.setImageResource(R.drawable.ic_pause);
+                } else {
+                    // на паузе новый экран видео остаётся чёрным - перерисовываем кадр перемоткой на то же место
+                    forceRedrawFrame(250);
+                    forceRedrawFrame(900);
                 }
             } catch (Exception ignored) {}
         }
+    }
+
+    private void forceRedrawFrame(long delayMs) {
+        vlcVideoLayout.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (mediaPlayer == null || isSurfaceDetached || isPlayingState) return;
+                try {
+                    long t = mediaPlayer.getTime();
+                    if (t >= 0) mediaPlayer.setTime(t);
+                } catch (Throwable ignored) {
+                }
+            }
+        }, delayMs);
     }
 
     @Override
@@ -1568,6 +1598,49 @@ public class PlayerActivity extends Activity {
         }
     };
 
+    /** Реальная область картинки на экране (без чёрных полос), с учётом режима масштаба и зума. */
+    private android.graphics.Rect videoRect() {
+        View root = findViewById(R.id.playerRoot);
+        int rw = root.getWidth(), rh = root.getHeight();
+        android.graphics.Rect full = new android.graphics.Rect(0, 0, rw, rh);
+        if (rw <= 0 || rh <= 0 || mediaPlayer == null || !isPrepared) return full;
+        if (aspectMode == 1 || aspectMode == 3) return full;
+        try {
+            org.videolan.libvlc.interfaces.IMedia.VideoTrack vt = mediaPlayer.getCurrentVideoTrack();
+            float vw, vh, ar;
+            if (aspectMode == 2) {
+                ar = 16f / 9f;
+            } else {
+                if (vt == null || vt.width <= 0 || vt.height <= 0) return full;
+                vw = vt.width;
+                vh = vt.height;
+                if (vt.sarNum > 0 && vt.sarDen > 0) vw = vw * vt.sarNum / vt.sarDen;
+                if (vt.orientation == 5 || vt.orientation == 6 || vt.orientation == 7 || vt.orientation == 8) {
+                    float tmp = vw;
+                    vw = vh;
+                    vh = tmp;
+                }
+                ar = vw / vh;
+            }
+            float w, h;
+            if ((float) rw / rh > ar) {
+                h = rh;
+                w = rh * ar;
+            } else {
+                w = rw;
+                h = rw / ar;
+            }
+            w *= zoomScale;
+            h *= zoomScale;
+            int l = Math.round((rw - w) / 2f), t = Math.round((rh - h) / 2f);
+            android.graphics.Rect r = new android.graphics.Rect(l, t, Math.round(l + w), Math.round(t + h));
+            if (!r.intersect(full)) return full;
+            return r;
+        } catch (Throwable ignored) {
+            return full;
+        }
+    }
+
     /** Всплеск у края экрана при двойном тапе: волна, бегущие стрелки и накопленные секунды. */
     private void showTapFeedback(boolean left) {
         View v = left ? tapLeft : tapRight;
@@ -1584,12 +1657,22 @@ public class PlayerActivity extends Activity {
         else tapAccumSec = seekStepSec;
         tapAccumLeft = left;
 
+        // волна строго внутри картинки видео, а не в чёрных полосах
+        android.graphics.Rect vr = videoRect();
         int rootW = findViewById(R.id.playerRoot).getWidth();
-        ViewGroup.LayoutParams lp = v.getLayoutParams();
-        lp.width = Math.max(dpPx(140), (int) (rootW * 0.42f));
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) v.getLayoutParams();
+        lp.width = Math.max(dpPx(110), (int) (vr.width() * 0.45f));
+        lp.height = vr.height();
+        lp.topMargin = vr.top;
+        lp.leftMargin = left ? vr.left : 0;
+        lp.rightMargin = left ? 0 : Math.max(0, rootW - vr.right);
         v.setLayoutParams(lp);
         v.setPivotX(left ? 0f : lp.width);
-        v.setPivotY(findViewById(R.id.playerRoot).getHeight() / 2f);
+        v.setPivotY(lp.height / 2f);
+        label.animate().cancel();
+        label.setScaleX(1.25f);
+        label.setScaleY(1.25f);
+        label.animate().scaleX(1f).scaleY(1f).setDuration(220).start();
 
         label.setText(tapAccumSec + " сек");
 
