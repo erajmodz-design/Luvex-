@@ -330,6 +330,13 @@ public class PlayerActivity extends Activity {
             }
         });
 
+        findViewById(R.id.btnShot).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                takeScreenshot();
+                resetHideTimer();
+            }
+        });
+
         findViewById(R.id.btnAdjust).setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (adjustPanel.getVisibility() == View.VISIBLE) {
@@ -768,6 +775,90 @@ public class PlayerActivity extends Activity {
         } catch (Exception e) {
             Toast.makeText(this, "Ошибка открытия видео", Toast.LENGTH_SHORT).show();
         }
+    }
+
+    private void takeScreenshot() {
+        TextureView tv = findVideoTextureView(vlcVideoLayout);
+        if (tv == null || mediaPlayer == null || !isPrepared) {
+            Toast.makeText(this, "Скриншот недоступен", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            android.graphics.Bitmap raw = tv.getBitmap();
+            if (raw == null) throw new Exception("no frame");
+            int bw = raw.getWidth(), bh = raw.getHeight();
+            int cx = 0, cy = 0, cw = bw, ch = bh;
+            try {
+                org.videolan.libvlc.interfaces.IMedia.VideoTrack vt = mediaPlayer.getCurrentVideoTrack();
+                if (aspectMode == 0 && vt != null && vt.width > 0 && vt.height > 0) {
+                    float vw = vt.width, vh = vt.height;
+                    if (vt.sarNum > 0 && vt.sarDen > 0) vw = vw * vt.sarNum / vt.sarDen;
+                    float ar = vw / vh;
+                    if ((float) bw / bh > ar) {
+                        cw = Math.round(bh * ar);
+                        cx = (bw - cw) / 2;
+                    } else {
+                        ch = Math.round(bw / ar);
+                        cy = (bh - ch) / 2;
+                    }
+                }
+            } catch (Throwable ignored) { }
+            android.graphics.Bitmap out = android.graphics.Bitmap.createBitmap(cw, ch, android.graphics.Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas cv = new android.graphics.Canvas(out);
+            android.graphics.Paint pt = new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG);
+            pt.setColorFilter(new ColorMatrixColorFilter(buildCombinedColorMatrix()));
+            cv.drawBitmap(raw, new android.graphics.Rect(cx, cy, cx + cw, cy + ch),
+                    new android.graphics.Rect(0, 0, cw, ch), pt);
+            raw.recycle();
+            saveScreenshot(out);
+        } catch (Throwable e) {
+            Toast.makeText(this, "Не удалось сделать скриншот", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void saveScreenshot(final android.graphics.Bitmap bmp) {
+        final String name = "Luvex_" + new java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
+                .format(new java.util.Date()) + ".jpg";
+        new Thread(new Runnable() {
+            @Override public void run() {
+                boolean ok = false;
+                try {
+                    android.content.ContentValues cvs = new android.content.ContentValues();
+                    cvs.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name);
+                    cvs.put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+                    java.io.File legacy = null;
+                    if (Build.VERSION.SDK_INT >= 29) {
+                        cvs.put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Luvex");
+                        cvs.put(android.provider.MediaStore.Images.Media.IS_PENDING, 1);
+                    } else {
+                        java.io.File dir = new java.io.File(android.os.Environment.getExternalStoragePublicDirectory(
+                                android.os.Environment.DIRECTORY_PICTURES), "Luvex");
+                        dir.mkdirs();
+                        legacy = new java.io.File(dir, name);
+                        cvs.put(android.provider.MediaStore.Images.Media.DATA, legacy.getAbsolutePath());
+                    }
+                    android.net.Uri u = getContentResolver().insert(
+                            android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cvs);
+                    if (u != null) {
+                        java.io.OutputStream os = getContentResolver().openOutputStream(u);
+                        ok = bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, os);
+                        os.close();
+                        if (Build.VERSION.SDK_INT >= 29) {
+                            android.content.ContentValues done = new android.content.ContentValues();
+                            done.put(android.provider.MediaStore.Images.Media.IS_PENDING, 0);
+                            getContentResolver().update(u, done, null, null);
+                        }
+                    }
+                } catch (Throwable ignored) { }
+                bmp.recycle();
+                final boolean fok = ok;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        showGestureText(fok ? "Скриншот сохранён: Pictures/Luvex" : "Не удалось сохранить");
+                    }
+                });
+            }
+        }).start();
     }
 
     private boolean adjustAsSheet() {
