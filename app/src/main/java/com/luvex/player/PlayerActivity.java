@@ -3,6 +3,8 @@ package com.luvex.player;
 import android.app.Activity;
 import android.app.PictureInPictureParams;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.DialogInterface;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
@@ -79,6 +81,43 @@ public class PlayerActivity extends Activity {
     private final List<TextView> hslCurveChips = new ArrayList<TextView>();
     private float curveContrast = 1f;
     private boolean compareHold = false;
+    private boolean bgAudioActive = false;
+    private final android.content.BroadcastReceiver bgReceiver = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            if (mediaPlayer == null || i == null) return;
+            String a = i.getAction();
+            try {
+                if (PlaybackService.ACTION_TOGGLE.equals(a)) {
+                    if (isPlayingState) {
+                        mediaPlayer.pause();
+                        isPlayingState = false;
+                        wasPlayingBeforePause = false;
+                    } else {
+                        mediaPlayer.play();
+                        isPlayingState = true;
+                        wasPlayingBeforePause = true;
+                    }
+                    btnPlayPause.setImageResource(isPlayingState ? R.drawable.ic_pause : R.drawable.ic_play);
+                    if (bgAudioActive) updatePlaybackService(isPlayingState);
+                } else if (PlaybackService.ACTION_STOP.equals(a)) {
+                    mediaPlayer.pause();
+                    isPlayingState = false;
+                    wasPlayingBeforePause = false;
+                    bgAudioActive = false;
+                    stopService(new Intent(PlayerActivity.this, PlaybackService.class));
+                }
+            } catch (Throwable ignored) { }
+        }
+    };
+
+    private void updatePlaybackService(boolean playing) {
+        try {
+            Intent si = new Intent(this, PlaybackService.class);
+            si.putExtra("title", txtTitle != null ? txtTitle.getText().toString() : "Luvex");
+            si.putExtra("playing", playing);
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(si); else startService(si);
+        } catch (Throwable ignored) { }
+    }
     private long spuDelayMs = 0, audioDelayMs = 0;
     private ScrollView filtersBox;
     private LinearLayout adjustItemsContainer, filtersContainer, curveChannelsRow;
@@ -223,6 +262,17 @@ public class PlayerActivity extends Activity {
         }
 
         setContentView(R.layout.activity_player);
+        IntentFilter bgf = new IntentFilter();
+        bgf.addAction(PlaybackService.ACTION_TOGGLE);
+        bgf.addAction(PlaybackService.ACTION_STOP);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(bgReceiver, bgf, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(bgReceiver, bgf);
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED
+                && !getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("asked_notif", false)) {
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("asked_notif", true).apply();
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 77);
+        }
         hideSystemUI();
 
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
@@ -1874,6 +1924,10 @@ public class PlayerActivity extends Activity {
     protected void onResume() {
         super.onResume();
         hideSystemUI();
+        if (bgAudioActive) {
+            bgAudioActive = false;
+            stopService(new Intent(this, PlaybackService.class));
+        }
         if (mediaPlayer != null && isSurfaceDetached) {
             try {
                 isSurfaceDetached = false;
@@ -1912,7 +1966,18 @@ public class PlayerActivity extends Activity {
     @Override
     protected void onPause() {
         savePosition();
-        if (mediaPlayer != null && !isSurfaceDetached) {
+        boolean keepAudio = mediaPlayer != null && !isSurfaceDetached && isPlayingState && !isFinishing()
+                && getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("pref_bg_audio", true)
+                && !(Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode());
+        if (keepAudio) {
+            try {
+                wasPlayingBeforePause = true;
+                mediaPlayer.detachViews();
+                isSurfaceDetached = true;
+                bgAudioActive = true;
+                updatePlaybackService(true);
+            } catch (Exception ignored) {}
+        } else if (mediaPlayer != null && !isSurfaceDetached) {
             try {
                 wasPlayingBeforePause = isPlayingState;
                 if (isPlayingState) {
@@ -2335,6 +2400,8 @@ public class PlayerActivity extends Activity {
     protected void onDestroy() {
         savePosition();
         super.onDestroy();
+        try { unregisterReceiver(bgReceiver); } catch (Throwable ignored) { }
+        stopService(new Intent(this, PlaybackService.class));
         handler.removeCallbacks(updateProgress);
         handler.removeCallbacks(hideControls);
         handler.removeCallbacks(sleepRun);

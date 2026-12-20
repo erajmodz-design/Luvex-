@@ -525,6 +525,51 @@
                             android:background="#1AFFFFFF" />
 
                         <LinearLayout
+                            android:id="@+id/rowBgAudio"
+                            android:layout_width="match_parent"
+                            android:layout_height="48dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <ImageView
+                                android:layout_width="30dp"
+                                android:layout_height="30dp"
+                                android:background="@drawable/bg_ios_icon_amber"
+                                android:padding="6dp"
+                                android:src="@drawable/ic_audio" />
+
+                            <TextView
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginLeft="12dp"
+                                android:layout_weight="1"
+                                android:text="Звук при выключенном экране"
+                                android:textColor="#FFFFFF"
+                                android:textSize="15sp" />
+
+                            <FrameLayout
+                                android:id="@+id/swBgAudioTrack"
+                                android:layout_width="46dp"
+                                android:layout_height="26dp"
+                                android:background="@drawable/bg_switch_on"
+                                android:padding="2dp">
+
+                                <View
+                                    android:id="@+id/swBgAudioThumb"
+                                    android:layout_width="22dp"
+                                    android:layout_height="22dp"
+                                    android:layout_gravity="end|center_vertical"
+                                    android:background="@drawable/bg_switch_thumb" />
+                            </FrameLayout>
+                        </LinearLayout>
+
+                        <View
+                            android:layout_width="match_parent"
+                            android:layout_height="1dp"
+                            android:layout_marginLeft="42dp"
+                            android:background="#1AFFFFFF" />
+
+                        <LinearLayout
                             android:id="@+id/rowProfileReset"
                             android:layout_width="match_parent"
                             android:layout_height="48dp"

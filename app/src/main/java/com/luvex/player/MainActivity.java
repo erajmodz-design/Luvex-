@@ -91,7 +91,8 @@ public class MainActivity extends Activity {
     private TextView txtAspectVal, txtAutoRotateVal, txtSeekStepVal, txtDefaultSpeedVal;
     private FrameLayout swPipTrack, swResumeTrack, swGesturesTrack;
     private View swPipThumb, swResumeThumb, swGesturesThumb;
-    private FrameLayout swProfileAutoTrack, swNextBtnTrack;
+    private FrameLayout swProfileAutoTrack, swNextBtnTrack, swBgAudioTrack;
+    private View swBgAudioThumb;
     private View swProfileAutoThumb, swNextBtnThumb;
 
     private final List<VideoItem> allVideos = new ArrayList<VideoItem>();
@@ -214,6 +215,8 @@ public class MainActivity extends Activity {
         swProfileAutoThumb = findViewById(R.id.swProfileAutoThumb);
         swNextBtnTrack = (FrameLayout) findViewById(R.id.swNextBtnTrack);
         swNextBtnThumb = findViewById(R.id.swNextBtnThumb);
+        swBgAudioTrack = (FrameLayout) findViewById(R.id.swBgAudioTrack);
+        swBgAudioThumb = findViewById(R.id.swBgAudioThumb);
         swResumeTrack = (FrameLayout) findViewById(R.id.swResumeTrack);
         swResumeThumb = findViewById(R.id.swResumeThumb);
         swGesturesTrack = (FrameLayout) findViewById(R.id.swGesturesTrack);
@@ -461,6 +464,13 @@ public class MainActivity extends Activity {
                 updateSettingsLabels();
             }
         });
+        findViewById(R.id.rowBgAudio).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+                sp.edit().putBoolean("pref_bg_audio", !sp.getBoolean("pref_bg_audio", true)).apply();
+                updateSettingsLabels();
+            }
+        });
         findViewById(R.id.rowNextBtn).setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
@@ -636,6 +646,7 @@ public class MainActivity extends Activity {
 
         setSwitchState(swPipTrack, swPipThumb, sp.getBoolean("pref_pip", true));
         setSwitchState(swProfileAutoTrack, swProfileAutoThumb, sp.getBoolean("pref_profile_auto", true));
+        setSwitchState(swBgAudioTrack, swBgAudioThumb, sp.getBoolean("pref_bg_audio", true));
         setSwitchState(swNextBtnTrack, swNextBtnThumb, sp.getBoolean("pref_next_button", true));
         ((TextView) findViewById(R.id.txtProfileState)).setText(sp.getBoolean("profile_saved", false) ? "есть" : "нет");
         setSwitchState(swResumeTrack, swResumeThumb, sp.getBoolean("pref_remember_pos", true));
