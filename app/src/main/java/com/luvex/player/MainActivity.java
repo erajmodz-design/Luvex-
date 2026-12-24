@@ -428,6 +428,18 @@ public class MainActivity extends Activity {
         applySpringPress(btnProfile);
 
         setupSettingsRows();
+        settingsSections = new SettingsSections(this, (android.widget.ScrollView) findViewById(R.id.layoutSettings),
+                new SettingsSections.OnChange() {
+                    @Override public void onSection(String title) {
+                        txtHeaderTitle.setText(title == null ? "Настройки" : "‹ " + title);
+                        txtHeaderTitle.setTextSize(title == null ? 28 : 20);
+                    }
+                });
+        txtHeaderTitle.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (currentTab == TAB_SETTINGS) settingsSections.back();
+            }
+        });
         switchTab(TAB_HOME);
         checkPermissionAndLoad();
     }
@@ -692,7 +704,17 @@ public class MainActivity extends Activity {
 
     private ImageButton headerPick, headerProfile;
 
+    private SettingsSections settingsSections;
+
+    @Override
+    public void onBackPressed() {
+        if (currentTab == TAB_SETTINGS && settingsSections != null && settingsSections.back()) return;
+        super.onBackPressed();
+    }
+
     private void switchTab(int tab) {
+        if (settingsSections != null) settingsSections.showMenu();
+        txtHeaderTitle.setTextSize(28);
         int prevTab = currentTab;
         currentTab = tab;
         int hdrVis = (tab == TAB_SETTINGS) ? View.GONE : View.VISIBLE;
@@ -1494,7 +1516,8 @@ public class MainActivity extends Activity {
     private void savePin(String pin) {
         String salt = Long.toHexString(System.nanoTime()) + Long.toHexString(new java.util.Random().nextLong());
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                .putString("vault_salt", salt).putString("vault_hash", sha(salt, pin)).apply();
+                .putString("vault_salt", salt).putString("vault_hash", sha(salt, pin))
+                .putInt("vault_len", pin.length()).apply();
     }
 
     private boolean checkPin(String pin) {
@@ -1505,53 +1528,21 @@ public class MainActivity extends Activity {
 
     private interface PinCallback { void onPin(String pin); }
 
-    private void askPin(String title, String msg, final PinCallback cb) {
-        final android.widget.EditText et = new android.widget.EditText(this);
-        et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        et.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(8)});
-        et.setHint("4–8 цифр");
-        et.setTextColor(0xFFFFFFFF);
-        et.setHintTextColor(0xFF8E8E93);
-        et.setGravity(android.view.Gravity.CENTER);
-        et.setTextSize(22);
-        et.setBackgroundColor(0x22FFFFFF);
-        et.setPadding(24, 24, 24, 24);
-        FrameLayout box = new FrameLayout(this);
-        int m = Math.round(20 * getResources().getDisplayMetrics().density);
-        box.setPadding(m, 0, m, 0);
-        box.addView(et);
-        new UiDialog.Builder(this)
-                .setTitle(title)
-                .setMessage(msg)
-                .setView(box)
-                .setPositiveButton("Ок", new DialogInterface.OnClickListener() {
-                    @Override public void onClick(DialogInterface d, int w) {
-                        cb.onPin(et.getText().toString());
-                    }
-                })
-                .setNegativeButton("Отмена", null)
-                .show();
-    }
-
+    /** Новый PIN: 4 цифры, ввод и повтор на одном экране. */
     private void createPin(final Runnable then) {
-        askPin("Создайте PIN", "Он нужен для входа в закрытую папку. Не забудьте его: восстановить нельзя.", new PinCallback() {
-            @Override public void onPin(final String p1) {
-                if (p1.length() < 4) {
-                    Toast.makeText(MainActivity.this, "PIN должен быть от 4 цифр", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                askPin("Повторите PIN", "", new PinCallback() {
-                    @Override public void onPin(String p2) {
-                        if (!p1.equals(p2)) {
-                            Toast.makeText(MainActivity.this, "PIN не совпал", Toast.LENGTH_SHORT).show();
-                            return;
-                        }
-                        savePin(p1);
+        new PinScreen(this, "Придумайте код-пароль", 4, new PinScreen.Listener() {
+            @Override public boolean onPin(PinScreen screen, final String first) {
+                screen.next("Повторите код-пароль", new PinScreen.Listener() {
+                    @Override public boolean onPin(PinScreen sc, String second) {
+                        if (!first.equals(second)) return false;
+                        savePin(first);
                         if (then != null) then.run();
+                        return true;
                     }
                 });
+                return true;
             }
-        });
+        }).show();
     }
 
     private void withPin(final Runnable then) {
@@ -1559,12 +1550,16 @@ public class MainActivity extends Activity {
             createPin(then);
             return;
         }
-        askPin("Закрытая папка", "Введите PIN", new PinCallback() {
-            @Override public void onPin(String p) {
-                if (checkPin(p)) then.run();
-                else Toast.makeText(MainActivity.this, "Неверный PIN", Toast.LENGTH_SHORT).show();
+        // у PIN, созданных раньше, длина не сохранена: 0 включает кнопку подтверждения
+        int length = getSharedPreferences(PREFS, MODE_PRIVATE).getInt("vault_len", 0);
+        new PinScreen(this, "Введите код-пароль", length, new PinScreen.Listener() {
+            @Override public boolean onPin(PinScreen screen, String pin) {
+                if (!checkPin(pin)) return false;
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putInt("vault_len", pin.length()).apply();
+                then.run();
+                return true;
             }
-        });
+        }).show();
     }
 
     private void hideInVault(final VideoItem item) {
