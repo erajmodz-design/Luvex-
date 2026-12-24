@@ -94,7 +94,7 @@ public class PlayerActivity extends Activity {
                         isPlayingState = false;
                         wasPlayingBeforePause = false;
                     } else {
-                        mediaPlayer.play();
+                        if (!replayIfEnded()) mediaPlayer.play();
                         isPlayingState = true;
                         wasPlayingBeforePause = true;
                     }
@@ -412,6 +412,7 @@ public class PlayerActivity extends Activity {
                         if (mediaPlayer != null && isPrepared) {
                             try {
                                 mediaPlayer.setRate(spd);
+                                resyncAudio();
                             } catch (Exception ignored) {}
                         }
                         showGestureText("Скорость " + spd + "x");
@@ -429,7 +430,7 @@ public class PlayerActivity extends Activity {
                     isPlayingState = false;
                     btnPlayPause.setImageResource(R.drawable.ic_play);
                 } else {
-                    mediaPlayer.play();
+                    if (!replayIfEnded()) mediaPlayer.play();
                     isPlayingState = true;
                     btnPlayPause.setImageResource(R.drawable.ic_pause);
                 }
@@ -579,6 +580,22 @@ public class PlayerActivity extends Activity {
         initMediaPlayer();
     }
 
+    /** Позиция, на которую перейти после перезапуска (-1: не нужно). */
+    private long pendingSeek = -1;
+
+    /** Если видео досмотрено до конца, запускает его заново. */
+    private boolean replayIfEnded() {
+        if (!PlayerHolder.ended || mediaPlayer == null) return false;
+        handler.removeCallbacks(updateProgress);
+        didRestorePos = false;
+        isPrepared = false;
+        if (!PlayerHolder.restart(this)) return false;
+        activePfd = PlayerHolder.pfd;
+        isPlayingState = true;
+        btnPlayPause.setImageResource(R.drawable.ic_pause);
+        return true;
+    }
+
     private void switchVideo(int dir) {
         if (playlistUris == null || playlistUris.isEmpty() || playlistIndex < 0) {
             Toast.makeText(this, "Нет других видео в списке", Toast.LENGTH_SHORT).show();
@@ -669,6 +686,11 @@ public class PlayerActivity extends Activity {
                             if (boostPct != 100) {
                                 mediaPlayer.setVolume(boostPct);
                             }
+                            if (pendingSeek >= 0) {
+                                mediaPlayer.setTime(pendingSeek);
+                                pendingSeek = -1;
+                            }
+                            handler.removeCallbacks(updateProgress);
                             handler.post(updateProgress);
                             resetHideTimer();
                         }
@@ -723,6 +745,7 @@ public class PlayerActivity extends Activity {
 
     private void initMediaPlayer() {
         if (videoUriStr == null) return;
+        pendingSeek = -1;
         if (PlayerHolder.alive() && videoUriStr.equals(PlayerHolder.uri) && !PlayerHolder.ended) {
             reattachSharedPlayer();
             return;
@@ -1963,7 +1986,27 @@ public class PlayerActivity extends Activity {
         int left = dur - pos;
         boolean show = hasNext && !isLocked && dur > 0 && left > 0 && left <= 15000;
         int vis = show ? View.VISIBLE : View.GONE;
+        if (show) placeNextButton();
         if (btnNextEpisode.getVisibility() != vis) btnNextEpisode.setVisibility(vis);
+    }
+
+    /** Правый нижний угол над полосой перемотки, с учётом выреза экрана. */
+    private void placeNextButton() {
+        int right = 0, bottom = 0;
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            android.view.WindowInsets insets = getWindow().getDecorView().getRootWindowInsets();
+            android.view.DisplayCutout cut = insets != null ? insets.getDisplayCutout() : null;
+            if (cut != null) {
+                right = cut.getSafeInsetRight();
+                bottom = cut.getSafeInsetBottom();
+            }
+        }
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) btnNextEpisode.getLayoutParams();
+        if (lp.rightMargin != dp(16) + right || lp.bottomMargin != dp(76) + bottom) {
+            lp.rightMargin = dp(16) + right;
+            lp.bottomMargin = dp(76) + bottom;
+            btnNextEpisode.setLayoutParams(lp);
+        }
     }
 
     private void showAudioTrackDialog() {
@@ -2383,10 +2426,26 @@ public class PlayerActivity extends Activity {
         }
     };
 
+    /** После смены скорости звук может пропасть: переход на то же место сбрасывает аудиобуфер. */
+    private void resyncAudio() {
+        handler.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (mediaPlayer == null || !isPrepared || PlayerHolder.ended) return;
+                try {
+                    long t = mediaPlayer.getTime();
+                    if (t > 0) mediaPlayer.setTime(t);
+                } catch (Throwable ignored) { }
+            }
+        }, 150);
+    }
+
     private void endLongSpeed() {
         if (gMode != G_LONG) return;
         try {
-            if (mediaPlayer != null) mediaPlayer.setRate(gPrevRate);
+            if (mediaPlayer != null) {
+                mediaPlayer.setRate(gPrevRate);
+                resyncAudio();
+            }
         } catch (Throwable ignored) {
         }
         hideSpeedBadge();
@@ -2518,6 +2577,11 @@ public class PlayerActivity extends Activity {
     /** Быстрая перемотка (по ключевым кадрам): без зависаний; если метода нет - обычная. */
     private void seekTo(long ms) {
         if (mediaPlayer == null) return;
+        // перемотка после конца: сначала перезапуск, позиция применится при старте
+        if (pendingSeek >= 0 || replayIfEnded()) {
+            pendingSeek = ms;
+            return;
+        }
         if (!fastSeekLooked) {
             fastSeekLooked = true;
             try { fastSeekMethod = MediaPlayer.class.getMethod("setTime", long.class, boolean.class); }

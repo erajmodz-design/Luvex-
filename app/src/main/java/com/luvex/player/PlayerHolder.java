@@ -36,6 +36,34 @@ final class PlayerHolder {
         return libVLC;
     }
 
+    /** Повтор после конца: VLC нужен заново открытый файл, одного play() мало (чёрный экран). */
+    static boolean restart(android.content.Context ctx) {
+        if (!alive()) return false;
+        try {
+            mp.stop();
+            android.net.Uri u = android.net.Uri.parse(uri);
+            ParcelFileDescriptor old = pfd;
+            pfd = null;
+            org.videolan.libvlc.Media media = null;
+            try {
+                pfd = ctx.getContentResolver().openFileDescriptor(u, "r");
+                if (pfd != null) media = new org.videolan.libvlc.Media(libVLC, pfd.getFileDescriptor());
+            } catch (Exception ignored) { }
+            if (media == null) media = new org.videolan.libvlc.Media(libVLC, u);
+            media.setHWDecoderEnabled(true, false);
+            mp.setMedia(media);
+            media.release();
+            if (old != null) {
+                try { old.close(); } catch (Throwable ignored) { }
+            }
+            ended = false;
+            mp.play();
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     static boolean alive() {
         return mp != null && uri != null;
     }

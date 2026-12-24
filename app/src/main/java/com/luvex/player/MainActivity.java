@@ -863,11 +863,7 @@ public class MainActivity extends Activity {
                 PlayerHolder.mp.pause();
                 stopService(new Intent(this, PlaybackService.class));
             } else {
-                if (PlayerHolder.ended) {
-                    PlayerHolder.mp.setTime(0);
-                    PlayerHolder.ended = false;
-                }
-                PlayerHolder.mp.play();
+                if (!PlayerHolder.ended || !PlayerHolder.restart(this)) PlayerHolder.mp.play();
                 Intent si = new Intent(this, PlaybackService.class);
                 si.putExtra("title", PlayerHolder.title);
                 si.putExtra("playing", true);
