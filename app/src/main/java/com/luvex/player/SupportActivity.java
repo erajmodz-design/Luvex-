@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
-import android.content.DialogInterface;
 import android.content.Intent;
 import android.net.Uri;
 import android.widget.Toast;
@@ -192,11 +191,7 @@ public class SupportActivity extends Activity {
                 + "Приложение предоставляется «как есть». Поддержка конкретных видео- и аудиокодеков зависит от аппаратных и системных декодеров вашего устройства.\n\n"
                 + "4. Обновления\n"
                 + "Функциональность и интерфейс могут обновляться в следующих версиях приложения.";
-        new UiDialog.Builder(ctx)
-                .setTitle("Условия использования")
-                .setMessage(terms)
-                .setPositiveButton("Понятно", null)
-                .show();
+        new InfoPage(ctx, "Условия использования").sections(terms).show();
     }
 
     public static void showPrivacyDialog(Context ctx) {
@@ -206,67 +201,54 @@ public class SupportActivity extends Activity {
                 + "Разрешение на чтение видео используется исключительно для отображения списка ваших видеофайлов и их воспроизведения. Переименование и удаление выполняются только по вашему прямому действию.\n\n"
                 + "3. Локальное хранение\n"
                 + "Настройки плеера, список избранного и сохранённые позиции просмотра хранятся только в памяти приложения на вашем телефоне и удаляются при очистке данных или удалении Luvex.";
-        new UiDialog.Builder(ctx)
-                .setTitle("Политика конфиденциальности")
-                .setMessage(privacy)
-                .setPositiveButton("Понятно", null)
-                .show();
+        new InfoPage(ctx, "Политика конфиденциальности").sections(privacy).show();
     }
     public static void showBugReportDialog(final Context ctx) {
         final String deviceInfo = "Luvex v1.0\nAndroid " + Build.VERSION.RELEASE
                 + " (API " + Build.VERSION.SDK_INT + ")\nУстройство: "
                 + Build.MANUFACTURER + " " + Build.MODEL;
-        new UiDialog.Builder(ctx)
-                .setTitle("Сообщить об ошибке")
-                .setMessage("Скопируйте данные устройства и опишите проблему на странице GitHub Issues:\n\n" + deviceInfo)
-                .setPositiveButton("Открыть GitHub", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
+        new InfoPage(ctx, "Сообщить об ошибке")
+                .card("Как сообщить", "Скопируйте данные устройства и опишите проблему на странице GitHub Issues.")
+                .card("Ваше устройство", deviceInfo)
+                .button("Открыть GitHub", true, new Runnable() {
+                    @Override public void run() {
                         copyText(ctx, "Luvex Device Info", deviceInfo);
                         try {
-                            Intent i = new Intent(Intent.ACTION_VIEW,
-                                    Uri.parse("https://github.com/erajmodz-design/Frost-/issues"));
-                            ctx.startActivity(i);
+                            ctx.startActivity(new Intent(Intent.ACTION_VIEW,
+                                    Uri.parse("https://github.com/erajmodz-design/Luvex-/issues")));
                         } catch (Exception e) {
                             Toast.makeText(ctx, "Данные скопированы", Toast.LENGTH_SHORT).show();
                         }
                     }
                 })
-                .setNeutralButton("Скопировать данные", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
+                .button("Скопировать данные", false, new Runnable() {
+                    @Override public void run() {
                         copyText(ctx, "Luvex Device Info", deviceInfo);
                         Toast.makeText(ctx, "Данные устройства скопированы", Toast.LENGTH_SHORT).show();
                     }
                 })
-                .setNegativeButton("Закрыть", null)
                 .show();
     }
 
     public static void showDonateDialog(final Context ctx) {
         final String walletUsdtTon = "UQAXIoaRlQdfRzkrLuNG5FwWBZI4TRcvs5JHsdnifjNucs5R";
-        new UiDialog.Builder(ctx)
-                .setTitle("Поддержать автора")
-                .setMessage("Luvex создаётся без рекламы и подписок.\n\nUSDT (только сеть TON, Memo не требуется):\n"
-                        + walletUsdtTon
-                        + "\n\nМин. сумма: 0,01 USDT. Также можно поддержать проект звездой на GitHub.")
-                .setPositiveButton("Скопировать адрес", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
+        new InfoPage(ctx, "Поддержать автора")
+                .card(null, "Luvex создаётся без рекламы и подписок. Также можно поддержать проект звездой на GitHub.")
+                .card("USDT (только сеть TON, Memo не требуется)", walletUsdtTon + "\n\nМин. сумма: 0,01 USDT.")
+                .button("Скопировать адрес", true, new Runnable() {
+                    @Override public void run() {
                         copyText(ctx, "Luvex USDT (TON)", walletUsdtTon);
                         Toast.makeText(ctx, "Адрес USDT (TON) скопирован", Toast.LENGTH_SHORT).show();
                     }
                 })
-                .setNeutralButton("★ GitHub", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
+                .button("★ GitHub", false, new Runnable() {
+                    @Override public void run() {
                         try {
                             ctx.startActivity(new Intent(Intent.ACTION_VIEW,
-                                    Uri.parse("https://github.com/erajmodz-design/Frost-")));
-                        } catch (Exception ignored) {}
+                                    Uri.parse("https://github.com/erajmodz-design/Luvex-")));
+                        } catch (Exception ignored) { }
                     }
                 })
-                .setNegativeButton("Закрыть", null)
                 .show();
     }
 

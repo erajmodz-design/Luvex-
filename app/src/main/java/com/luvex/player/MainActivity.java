@@ -428,18 +428,6 @@ public class MainActivity extends Activity {
         applySpringPress(btnProfile);
 
         setupSettingsRows();
-        settingsSections = new SettingsSections(this, (android.widget.ScrollView) findViewById(R.id.layoutSettings),
-                new SettingsSections.OnChange() {
-                    @Override public void onSection(String title) {
-                        txtHeaderTitle.setText(title == null ? "Настройки" : "‹ " + title);
-                        txtHeaderTitle.setTextSize(title == null ? 28 : 20);
-                    }
-                });
-        txtHeaderTitle.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                if (currentTab == TAB_SETTINGS) settingsSections.back();
-            }
-        });
         switchTab(TAB_HOME);
         checkPermissionAndLoad();
     }
@@ -454,10 +442,9 @@ public class MainActivity extends Activity {
                 + "\nПапок: " + folderItems.size()
                 + "\nОбщий размер: " + formatSize(totalBytes)
                 + "\n\nLuvex v1.0";
-        new UiDialog.Builder(MainActivity.this)
-                .setTitle("О приложении Luvex")
-                .setMessage(msg)
-                .setPositiveButton("Ок", null)
+        new InfoPage(MainActivity.this, "О приложении")
+                .card("Ваша библиотека", msg.replace("\n\nLuvex v1.0", ""))
+                .card("Версия", "Luvex v1.0")
                 .show();
     }
 
@@ -704,17 +691,7 @@ public class MainActivity extends Activity {
 
     private ImageButton headerPick, headerProfile;
 
-    private SettingsSections settingsSections;
-
-    @Override
-    public void onBackPressed() {
-        if (currentTab == TAB_SETTINGS && settingsSections != null && settingsSections.back()) return;
-        super.onBackPressed();
-    }
-
     private void switchTab(int tab) {
-        if (settingsSections != null) settingsSections.showMenu();
-        txtHeaderTitle.setTextSize(28);
         int prevTab = currentTab;
         currentTab = tab;
         int hdrVis = (tab == TAB_SETTINGS) ? View.GONE : View.VISIBLE;
